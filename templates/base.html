@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}人才地图{% endblock %}</title>
+{# 现代浏览器认 SVG 图标，缩放不糊；png 只是给老浏览器兜底。 #}
+<link rel="icon" type="image/svg+xml" href="{{ U }}/static/favicon.svg">
+<link rel="alternate icon" href="{{ U }}/static/favicon.svg">
+<script>
+/* 主题必须在 <body> 渲染之前定下来，否则会闪一下白底再变黑——
+   夜里看页面那一下刺眼得很。所以这段内联脚本放在 head 最前面，同步执行，
+   不依赖任何外部资源。 */
+(function(){
+  try{
+    var t = localStorage.getItem('tm.theme');
+    if (t !== 'dark' && t !== 'light') {
+      // 没选过就跟随系统。用户装了深色模式说明他偏好深色，
+      // 默认给浅色等于无视这个设置。
+      t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-theme', t);
+  }catch(e){
+    document.documentElement.setAttribute('data-theme', 'light');
+  }
+})();
+</script>
+<style>
+:root{
+  --bg:#F8F9FA; --card:#FFFFFF;
+  --t1:#1A1D21; --t2:#5A6169; --t3:#8B939C;
+  --line:#E5E8EB; --line2:#D0D5DB;
+  --ok:#1F7A4D; --ok-bg:#EAF4EF; --ok-line:#C8E3D5;
+  --warn:#A8630A; --warn-bg:#FBF3E6; --warn-line:#E8D5A8;
+  --risk:#B3261E; --risk-bg:#FBECEB; --risk-line:#F0C8C5;
+  --info:#1F5FD0; --info-bg:#EAF1FD;
+  /* 悬浮底色、遮罩、阴影：深色下不能继续用浅色值 */
+  --hover:#FCFCFD;
+  --mask:rgba(0,0,0,.32);
+  --shadow:0 4px 16px rgba(0,0,0,.08);
+  /* 反色块上的文字（主按钮、选中节点） */
+  --on-solid:#FFFFFF;
+  --mono:ui-monospace,Menlo,"SF Mono",Consolas,monospace;
+}
+
+/* ---------- 深色 ----------
+   没有逐个元素写深色样式，只覆盖这一组变量。
+   全站样式本来就是围绕这十几个变量写的，换一套值等于换一套配色，
+   不用碰任何布局规则——也就不会出现「深色下这里错位一格」。 */
+:root[data-theme="dark"]{
+  --bg:#0F1115; --card:#181B21;
+  --t1:#E8EAED; --t2:#A8B0BA; --t3:#727B86;
+  --line:#272B33; --line2:#373D47;
+  --ok:#4FBE87; --ok-bg:#132A20; --ok-line:#1E4A35;
+  --warn:#E0A44A; --warn-bg:#2A2013; --warn-line:#4A381C;
+  --risk:#F07A72; --risk-bg:#2C1719; --risk-line:#4D2528;
+  --info:#6BA5FF; --info-bg:#152238;
+  --hover:#1F232A;
+  --mask:rgba(0,0,0,.62);
+  --shadow:0 4px 16px rgba(0,0,0,.5);
+  --on-solid:#0F1115;   /* 深色下主按钮是浅底，文字要转深 */
+  color-scheme:dark;    /* 让原生滚动条、下拉、日期选择器跟着变深 */
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  font-size:14px;line-height:1.6;color:var(--t1);background:var(--bg);
+  -webkit-font-smoothing:antialiased;
+  /* 切换主题时给一个极短的过渡，避免整屏颜色"啪"地跳变。
+     0.15s 足够被感知为平滑，又慢到能看清内容重排。 */
+  transition:background-color .15s ease, color .15s ease;
+}
+a{color:var(--info);text-decoration:none}
+a:hover{text-decoration:underline}
+h1{font-size:20px;font-weight:500;line-height:1.3}
+h2{font-size:15px;font-weight:500;line-height:1.3}
+h3{font-size:14px;font-weight:500;line-height:1.3}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.t2{color:var(--t2)} .t3{color:var(--t3)}
+.s12{font-size:12px} .s13{font-size:13px}
+
+/* ---------- 顶栏 ---------- */
+.top{
+  height:52px;background:var(--card);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;padding:0 24px;gap:24px;
+  position:sticky;top:0;z-index:50;
+}
+.brand{
+  font-size:15px;font-weight:500;letter-spacing:.3px;white-space:nowrap;
+  display:flex;align-items:center;gap:8px;
+}
+.brand span{color:var(--t3);font-weight:400;font-size:13px;margin-left:8px}
+.brand .brand-text{margin-left:0;color:var(--t1);font-size:14.5px;font-weight:500}
+.brand .logo{display:block;flex:none}
+/* 默认浅色主题显示标准版；深色主题显示反白版。
+   两块都留在 DOM 里，切换时只是显示与隐藏，不重新请求图片。 */
+.brand .logo-dark{display:none}
+:root[data-theme="dark"] .brand .logo-light{display:none}
+:root[data-theme="dark"] .brand .logo-dark{display:block}
+.nav{display:flex;gap:2px;flex:1}
+.nav a{
+  padding:6px 12px;border-radius:4px;color:var(--t2);font-size:13px;
+  text-decoration:none;white-space:nowrap;
+}
+.nav a:hover{background:var(--bg);text-decoration:none}
+.nav a.on{background:var(--bg);color:var(--t1);font-weight:500}
+.me{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--t2);white-space:nowrap}
+.me button{
+  border:1px solid var(--line2);background:var(--card);color:var(--t2);
+  padding:4px 10px;border-radius:4px;font-size:12px;cursor:pointer;font-family:inherit;
+}
+.me button:hover{background:var(--bg)}
+
+/* 主题切换按钮。跟「退出」外观一致，不额外抢注意力，
+   但给它留了固定的图标位，切换时不会因为文字长短把后面的内容推来推去。 */
+.theme-btn{display:inline-flex;align-items:center;gap:5px}
+.theme-btn #themeIcon{font-size:13px;line-height:1}
+
+/* ---------- 布局 ---------- */
+.wrap{max-width:1440px;margin:0 auto;padding:24px}
+.wrap-wide{max-width:none;padding:0}
+.ph{display:flex;align-items:baseline;gap:16px;margin-bottom:24px}
+.ph .sub{font-size:13px;color:var(--t3)}
+
+/* ---------- 卡片 ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px}
+.card-h{
+  padding:16px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+}
+.card-b{padding:16px}
+.card-b.flush{padding:0}
+
+/* ---------- 表格 ---------- */
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{
+  text-align:left;font-weight:500;color:var(--t3);font-size:12px;
+  padding:10px 16px;border-bottom:1px solid var(--line);white-space:nowrap;
+  background:var(--card);
+}
+td{
+  padding:0 16px;height:48px;border-bottom:1px solid var(--line);
+  vertical-align:middle;line-height:1.5;
+}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:var(--hover)}
+td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+td.act{text-align:right;white-space:nowrap}
+
+/* ---------- 标签 ---------- */
+.tag{
+  display:inline-block;padding:2px 8px;border-radius:3px;font-size:12px;
+  line-height:18px;white-space:nowrap;
+}
+.tag-ok{background:var(--ok-bg);color:var(--ok)}
+.tag-warn{background:var(--warn-bg);color:var(--warn)}
+.tag-risk{background:var(--risk-bg);color:var(--risk)}
+.tag-info{background:var(--info-bg);color:var(--info)}
+.tag-gray{background:var(--bg);color:var(--t2)}
+.tag-line{border:1px solid var(--line2);color:var(--t2)}
+
+/* 置信度点 */
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.dot-ok{background:var(--ok)} .dot-warn{background:var(--warn)}
+.dot-risk{background:var(--risk)} .dot-gray{background:var(--t3)}
+
+/* ---------- 表单 ---------- */
+input[type=text],input[type=password],input[type=search],input[type=number],select,textarea{
+  font-family:inherit;font-size:13px;color:var(--t1);
+  border:1px solid var(--line2);border-radius:4px;padding:6px 10px;
+  background:var(--card);width:100%;outline:none;
+}
+input:focus,select:focus,textarea:focus{border-color:var(--info)}
+label.f{display:block;font-size:12px;color:var(--t3);margin-bottom:4px}
+.btn{
+  display:inline-block;border:1px solid var(--line2);background:var(--card);
+  color:var(--t1);padding:6px 14px;border-radius:4px;font-size:13px;
+  cursor:pointer;font-family:inherit;white-space:nowrap;
+}
+.btn:hover{background:var(--bg)}
+.btn-primary{background:var(--t1);border-color:var(--t1);color:var(--on-solid)}
+.btn-primary:hover{opacity:.86}
+.btn-sm{padding:3px 10px;font-size:12px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* ---------- 栅格 ---------- */
+.row{display:flex;gap:16px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:1100px){.g4{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.g2,.g3,.g4{grid-template-columns:1fr}.row{flex-direction:column}}
+
+/* ---------- 空态 ---------- */
+.empty{
+  padding:48px 24px;text-align:center;color:var(--t3);font-size:13px;line-height:1.8;
+}
+.empty strong{display:block;color:var(--t2);font-weight:500;font-size:14px;margin-bottom:4px}
+
+/* ---------- 提示条 ---------- */
+.alert{padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:16px;line-height:1.6}
+.alert-ok{background:var(--ok-bg);color:var(--ok)}
+.alert-warn{background:var(--warn-bg);color:var(--warn)}
+.alert-risk{background:var(--risk-bg);color:var(--risk)}
+.alert-info{background:var(--info-bg);color:var(--info)}
+
+/* ---------- 分隔 ---------- */
+.hr{height:1px;background:var(--line);margin:16px 0}
+.kv{display:flex;gap:8px;font-size:13px;padding:5px 0;line-height:1.5}
+.kv .k{color:var(--t3);width:76px;flex:none}
+.kv .v{color:var(--t1);flex:1;word-break:break-word}
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+{% block chrome %}
+<div class="top">
+  <div class="brand">
+    {# 深浅两版各放一份，靠 CSS 切显隐，不用 JS 换 src。
+       这样首屏渲染时标志已经在正确的那张上，不会出现"白底闪一下黑 logo"。
+       图形高 26px：顶栏 52px，标志占一半出头最稳；
+       再大字就挤，再小 <- 图形里的人形就看不见了。 #}
+    <img class="logo logo-light" src="{{ U }}/static/wowo-logo-mark.svg"
+         alt="wowo 人才地图" width="19" height="26">
+    <img class="logo logo-dark" src="{{ U }}/static/wowo-logo-mark-reverse.svg"
+         alt="" aria-hidden="true" width="19" height="26">
+    <span class="brand-text">wowo 人才地图</span><span>v2</span>
+  </div>
+  <nav class="nav">
+    <a href="{{ U }}/" class="{{ 'on' if nav=='dashboard' }}">总览</a>
+    <a href="{{ U }}/talent" class="{{ 'on' if nav=='talent' }}">人才</a>
+    <a href="{{ U }}/projects" class="{{ 'on' if nav=='project' }}">项目</a>
+    <a href="{{ U }}/clients" class="{{ 'on' if nav=='clients' }}">客户</a>
+    <a href="{{ U }}/mapping" class="{{ 'on' if nav=='mapping' }}">Mapping</a>
+    <a href="{{ U }}/reports" class="{{ 'on' if nav=='reports' }}">报表</a>
+    {% if user and (user.perms.manage_users or user.perms.manage_dicts or user.perms.view_audit) %}
+    <a href="{{ U }}/settings" class="{{ 'on' if nav=='settings' }}">设置</a>
+    {% endif %}
+  </nav>
+  <div class="me">
+    {% if user %}
+    {# 主题切换：图标 + 文案都给，不只有一个看不出含义的图标。
+       点击后立即生效并记住选择，刷新和翻页都保持。 #}
+    <button type="button" id="themeBtn" class="theme-btn" title="切换深色 / 浅色">
+      <span id="themeIcon">◐</span><span id="themeLabel">深色</span>
+    </button>
+    <span>{{ user.display_name }}<span class="t3"> · {{ user.role_name }}</span></span>
+    <form method="post" action="{{ U }}/logout" style="display:inline">
+      <button type="submit">退出</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block body %}{% endblock %}
+{% block script %}{% endblock %}
+<script>
+/* 主题切换。
+   按钮上显示的是「点一下会变成什么」，而不是当前是什么——
+   用户看这个按钮时想的是"我要切到另一种"，写当前状态会让人犹豫。 */
+(function(){
+  var btn = document.getElementById('themeBtn');
+  if (!btn) return;
+  var icon = document.getElementById('themeIcon');
+  var label = document.getElementById('themeLabel');
+
+  function cur(){
+    return document.documentElement.getAttribute('data-theme') || 'light';
+  }
+  function paint(){
+    var dark = cur() === 'dark';
+    // 深色时按钮提示"浅色"，反之亦然
+    icon.textContent = dark ? '☀' : '☾';
+    label.textContent = dark ? '浅色' : '深色';
+  }
+  paint();
+
+  btn.addEventListener('click', function(){
+    var next = cur() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('tm.theme', next); } catch(e){}
+    paint();
+    // 某些页面把颜色写进了 canvas / SVG（如 Mapping 脑图），
+    // 靠 CSS 变量切换不会重绘，需要页面自己监听这个事件重画。
+    document.dispatchEvent(new CustomEvent('tm:themechange', {detail:{theme:next}}));
+  });
+})();
+</script>
+</body>
+</html>

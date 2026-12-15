@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}Mapping · 人才地图{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ U }}/static/mind-elixir.css">
+<style>
+.map-wrap{
+  position:relative;height:calc(100vh - 52px);background:var(--bg);
+  border-top:1px solid var(--line);
+}
+#map{width:100%;height:100%}
+.map-bar{
+  position:absolute;left:24px;top:16px;z-index:30;
+  background:var(--card);border:1px solid var(--line);
+  border-radius:6px;padding:12px 14px;font-size:12px;
+  box-shadow:var(--shadow);min-width:200px;
+}
+.map-bar h3{font-size:13px;font-weight:500;margin-bottom:8px}
+.map-bar .stat{display:flex;justify-content:space-between;padding:3px 0;color:var(--t2)}
+.map-bar .stat b{color:var(--t1);font-family:var(--mono);font-weight:500}
+.map-bar .sep{border-top:1px solid var(--line);margin:9px 0}
+.legend{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--t2)}
+.legend .it{display:flex;align-items:center;gap:7px}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}
+.dot.hi{background:var(--ok)}
+.dot.mid{background:var(--warn)}
+.dot.lo{background:var(--risk)}
+.dot.none{background:var(--line2)}
+
+.map-hint{
+  position:absolute;right:24px;bottom:16px;z-index:30;
+  font-size:11px;color:var(--t3);background:var(--card);
+  padding:6px 10px;border-radius:4px;border:1px solid var(--line);
+}
+.empty-state{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:100%;gap:8px;color:var(--t3);font-size:13px;
+}
+.empty-state strong{font-size:15px;color:var(--t1);font-weight:500}
+
+/* 覆盖脑图默认字体，与站点一致 */
+me-tpc{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif !important;
+}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="map-wrap">
+  <div class="map-bar">
+    <h3>人才分布</h3>
+    <div class="stat"><span>在库人才</span><b>{{ stats.people }}</b></div>
+    <div class="stat"><span>覆盖公司</span><b>{{ stats.companies }}</b></div>
+    <div class="stat"><span>公司总数</span><b>{{ stats.total_companies }}</b></div>
+    <div class="sep"></div>
+    <div class="legend">
+      <div class="it"><span class="dot hi"></span>现职位置信度 ≥ 0.8</div>
+      <div class="it"><span class="dot mid"></span>0.5 – 0.8</div>
+      <div class="it"><span class="dot lo"></span>&lt; 0.5 需核实</div>
+      <div class="it"><span class="dot none"></span>无溯源记录</div>
+    </div>
+  </div>
+
+  {% if tree.children %}
+  <div id="map"></div>
+  <div class="map-hint">滚轮缩放 · 拖拽平移 · 点节点折叠 · 双击人才打开详情</div>
+  {% else %}
+  <div class="empty-state">
+    <strong>还没有可用于 Mapping 的数据</strong>
+    <span>公司节点需至少关联 1 名在库人才才会出现在图中。</span>
+    <a href="{{ U }}/talent/new" style="margin-top:8px">去新增人才 →</a>
+  </div>
+  {% endif %}
+</div>
+
+<script id="tree-data" type="application/json">{{ tree|tojson }}</script>
+<script src="{{ U }}/static/mind-elixir.js"></script>
+<script>
+(function () {
+  var holder = document.getElementById('tree-data');
+  var el = document.getElementById('map');
+  if (!holder || !el) return;
+
+  var src = JSON.parse(holder.textContent);
+
+  // 颜色一律现取 CSS 变量，不写死。
+  // 脑图画在 canvas 上，CSS 变量变了它不会自己重绘，
+  // 所以下面切换主题时要整棵树重建一次。
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement)
+           .getPropertyValue(name).trim();
+  }
+
+  // 置信度 → 边框色，只用 mind-elixir 官方支持的 style 属性
+  function confBorder() {
+    return {
+      hi:   '1px solid ' + cssVar('--ok'),
+      mid:  '1px solid ' + cssVar('--warn'),
+      lo:   '1px solid ' + cssVar('--risk'),
+      none: '1px solid ' + cssVar('--line')
+    };
+  }
+
+  function build(n, depth) {
+    var node = { id: n.id, topic: n.topic, children: [] };
+
+    if (depth === 0) {
+      node.style = {
+        fontSize: '14px', fontWeight: '600',
+        background: cssVar('--t1'), color: cssVar('--on-solid'),
+        border: '1px solid ' + cssVar('--t1')
+      };
+      node.expanded = true;
+    } else if (depth === 1) {
+      node.style = {
+        fontSize: '12.5px', fontWeight: '600',
+        background: cssVar('--bg'), color: cssVar('--t1'),
+        border: '1px solid ' + cssVar('--line2')
+      };
+      node.expanded = true;
+    } else {
+      node.style = {
+        fontSize: '12px', fontWeight: '500',
+        background: cssVar('--card'), color: cssVar('--t1'),
+        border: confBorder()[n.conf || 'none']
+      };
+    }
+
+    // 保留业务字段，双击跳转与 tooltip 会用到
+    node.personId = n.personId || null;
+    node.conf = n.conf || null;
+    node.fullName = n.fullName || null;
+    node.industry = n.industry || null;
+
+    if (n.children && n.children.length) {
+      node.children = n.children.map(function (c) { return build(c, depth + 1); });
+    }
+    return node;
+  }
+
+  var mind = null;
+
+  function makeMind() {
+  return new MindElixir({
+    el: '#map',
+    direction: MindElixir.SIDE,
+    draggable: true,
+    contextMenu: false,
+    toolBar: false,
+    keypress: false,
+    editable: false,
+    allowUndo: false,
+    scaleSensitivity: 40,
+    theme: {
+      name: 'tm',
+      palette: [cssVar('--line'), cssVar('--line2'), cssVar('--t3'),
+                cssVar('--t2'), cssVar('--t1'), cssVar('--info'),
+                cssVar('--ok'), cssVar('--warn'), cssVar('--risk')],
+      cssVar: {
+        '--main-color': cssVar('--t1'),
+        '--main-bgcolor': cssVar('--card'),
+        '--color': cssVar('--t1'),
+        '--bgcolor': cssVar('--bg'),
+        '--panel-color': cssVar('--t1'),
+        '--panel-bgcolor': cssVar('--card'),
+        '--panel-border-color': cssVar('--line')
+      }
+    }
+  });
+  }
+
+  // 渲染 / 重绘。
+  // 主题切换时颜色全变了，但脑图是画在 canvas 上的，CSS 变量改不了它，
+  // 只能销毁重建。重建的是整棵树，所以重建后要重新 scaleFit。
+  function render(keepScale) {
+    // 只记缩放比例：平移位置没有稳定可靠的读法，硬取容易拿到 undefined
+    // 反而把视图搞乱，不如居中重来——切主题本来就是个视觉动作，
+    // 视角回到居中是能接受的。
+    var scale = null;
+    if (keepScale && mind) {
+      try { scale = mind.scaleVal; } catch (e) {}
+    }
+    if (mind) { try { mind.destroy(); } catch (e) {} }
+    mind = makeMind();
+    mind.init({ nodeData: build(src, 0) });
+    setTimeout(function () {
+      try {
+        mind.scaleFit();
+        mind.toCenter();
+        if (scale) mind.scale(scale);
+      } catch (e) { /* 库内部异常不影响浏览 */ }
+    }, 120);
+  }
+
+  render(false);
+
+  // 顶栏切主题后重建，否则脑图还是旧配色，深浅混在一起
+  document.addEventListener('tm:themechange', function () { render(true); });
+
+  // nodeObj 直接挂在 DOM 上，不用再按 id 反查
+  el.addEventListener('dblclick', function (ev) {
+    var tpc = ev.target.closest ? ev.target.closest('me-tpc') : null;
+    if (!tpc || !tpc.nodeObj) return;
+    var pid = tpc.nodeObj.personId;
+    if (pid) window.location.href = '{{ U }}/talent/' + pid;
+  });
+
+  // 公司节点 hover 显示全称，方便短名歧义时辨认
+  el.addEventListener('mouseover', function (ev) {
+    var tpc = ev.target.closest ? ev.target.closest('me-tpc') : null;
+    if (!tpc || !tpc.nodeObj) return;
+    var o = tpc.nodeObj;
+    if (o.fullName) {
+      tpc.title = o.fullName + (o.industry ? ' · ' + o.industry : '');
+    }
+  });
+})();
+</script>
+{% endblock %}

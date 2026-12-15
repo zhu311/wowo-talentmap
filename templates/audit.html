@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}审计日志 · 人才地图{% endblock %}
+{% block body %}
+<div class="wrap">
+  <div class="ph">
+    <h1>审计日志</h1>
+    <span class="sub">共 {{ total }} 条 · 只增不改，删除会被数据库拒绝</span>
+  </div>
+
+  <div class="card card-b flush">
+    {% if rows %}
+    <table>
+      <thead>
+        <tr><th>时间</th><th>动作</th><th>对象</th><th>操作人</th>
+          <th>IP</th><th>详情</th></tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="s12 mono t2">{{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td>{{ r.action }}</td>
+          <td class="s12 t2">
+            {% if r.entity_type %}{{ r.entity_type }}{% if r.entity_id %}/{{ r.entity_id }}{% endif %}
+            {% else %}—{% endif %}
+          </td>
+          <td>{{ r.username or '—' }}</td>
+          <td class="s12 mono t3">{{ r.ip_address or '—' }}</td>
+          <td class="s12 t3" style="max-width:420px;word-break:break-all">
+            {{ r.detail or '' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty"><strong>还没有审计记录</strong>登录与操作都会自动写入。</div>
+    {% endif %}
+  </div>
+
+  {% if total > 100 %}
+  <div style="display:flex;gap:8px;justify-content:center;padding:24px">
+    {% if page > 1 %}<a class="btn btn-sm" href="?page={{ page-1 }}">上一页</a>{% endif %}
+    <span class="btn btn-sm" style="cursor:default">第 {{ page }} / {{ (total // 100) + 1 }} 页</span>
+    {% if page * 100 < total %}<a class="btn btn-sm" href="?page={{ page+1 }}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

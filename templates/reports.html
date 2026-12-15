@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}报表 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.bar-row{display:flex;align-items:center;gap:12px;padding:7px 0;font-size:13px}
+.bar-row .lb{width:72px;flex:none;color:var(--t2)}
+.bar-row .bg{flex:1;height:18px;background:var(--bg);border-radius:3px;overflow:hidden}
+.bar-row .bg i{display:block;height:100%;background:var(--t1)}
+.bar-row .vv{width:44px;flex:none;text-align:right;font-family:var(--mono)}
+</style>
+{% endblock %}
+{% block body %}
+<div class="wrap">
+  <div class="ph">
+    <h1>报表</h1>
+    <span class="sub">漏斗分布 · 客户贡献 · 数据可信度</span>
+  </div>
+
+  <div class="grid g2" style="margin-bottom:16px">
+    <div class="card card-b">
+      <h2 style="margin-bottom:16px">候选人阶段分布</h2>
+      {% set maxn = by_stage|map(attribute='n')|max or 1 %}
+      {% for s in stage_order %}
+        {% set hit = by_stage|selectattr('stage','equalto',s)|list %}
+        {% set n = hit[0].n if hit else 0 %}
+        <div class="bar-row">
+          <span class="lb">{{ stage_labels[s] }}</span>
+          <span class="bg"><i style="width:{{ (n / maxn * 100)|round|int }}%"></i></span>
+          <span class="vv">{{ n }}</span>
+        </div>
+      {% endfor %}
+      {% set rejh = by_stage|selectattr('stage','equalto','rejected')|list %}
+      <div class="bar-row">
+        <span class="lb">已淘汰</span>
+        <span class="bg"><i style="width:{{ ((rejh[0].n if rejh else 0) / maxn * 100)|round|int }}%;
+          background:var(--risk)"></i></span>
+        <span class="vv">{{ rejh[0].n if rejh else 0 }}</span>
+      </div>
+    </div>
+
+    <div class="card card-b">
+      <h2 style="margin-bottom:16px">数据可信度</h2>
+      <div class="kv"><span class="k">溯源记录</span><span class="v mono">{{ prov_stat.total }}</span></div>
+      <div class="kv"><span class="k">已确认</span>
+        <span class="v"><span class="tag tag-ok">{{ prov_stat.confirmed }}</span>
+          <span class="t3 s12">
+            {{ ((prov_stat.confirmed / prov_stat.total * 100)|round|int) if prov_stat.total else 0 }}%
+          </span></span></div>
+      <div class="kv"><span class="k">低置信</span>
+        <span class="v"><span class="tag tag-risk">{{ prov_stat.low }}</span></span></div>
+      <div class="kv"><span class="k">已过期</span>
+        <span class="v"><span class="tag tag-warn">{{ prov_stat.stale }}</span>
+          <span class="t3 s12">超过 365 天未更新</span></span></div>
+      <div class="hr"></div>
+      <div class="s12 t3" style="line-height:1.8">
+        这是谷露没有的东西：每条关键字段都能回答「谁说的、什么时候、可信度多少、是否过期」。
+        数据本身不可信，任何报表都没有意义。
+      </div>
+    </div>
+  </div>
+
+  <div class="card card-b flush">
+    <div class="card-h"><h2>客户贡献（按候选人数）</h2></div>
+    {% if by_client %}
+    <table>
+      <thead><tr><th>客户</th><th class="num">项目数</th><th class="num">候选人次</th></tr></thead>
+      <tbody>
+      {% for r in by_client %}
+        <tr><td>{{ r.name }}</td>
+          <td class="num">{{ r.projects }}</td>
+          <td class="num">{{ r.candidates }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty"><strong>还没有数据</strong>建项目并加人之后这里会有统计。</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

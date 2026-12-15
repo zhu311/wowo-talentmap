@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}新建项目 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.form-wrap{max-width:860px;margin:0 auto;padding:32px 24px 80px}
+.fh{margin-bottom:28px}
+.fh h1{font-size:22px}
+.fh .sub{font-size:13px;color:var(--t3);margin-top:6px}
+.sect{margin-bottom:28px}
+.sect-t{
+  font-size:12px;font-weight:500;color:var(--t3);letter-spacing:.6px;
+  text-transform:uppercase;margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--line);
+}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.fld{margin-bottom:16px}
+.fld label{display:block;font-size:12px;color:var(--t2);margin-bottom:5px}
+.fld label .req{color:var(--risk);margin-left:2px}
+.fld input,.fld select,.fld textarea{
+  width:100%;padding:7px 10px;border:1px solid var(--line2);border-radius:4px;
+  font-size:13px;font-family:inherit;background:var(--card);color:var(--t1);
+}
+.fld input:focus,.fld select:focus,.fld textarea:focus{
+  outline:none;border-color:var(--info);
+}
+.fld textarea{resize:vertical;line-height:1.7}
+.fld .hint{font-size:11px;color:var(--t3);margin-top:4px}
+.err{
+  background:var(--risk-bg);color:var(--risk);border:1px solid var(--risk-line);
+  border-radius:4px;padding:10px 12px;font-size:13px;margin-bottom:16px;display:none;
+}
+.acts{display:flex;gap:10px;align-items:center;padding-top:8px}
+.btn-lg{padding:8px 22px;font-size:13px}
+.seg{display:flex;gap:0;border:1px solid var(--line2);border-radius:4px;overflow:hidden;width:fit-content}
+.seg button{
+  padding:6px 18px;font-size:13px;font-family:inherit;border:none;
+  background:var(--card);color:var(--t2);cursor:pointer;
+}
+.seg button.on{background:var(--t1);color:var(--on-solid)}
+.seg button+button{border-left:1px solid var(--line2)}
+</style>
+{% endblock %}
+{% block body %}
+<div class="form-wrap">
+  <div class="fh">
+    <h1>新建项目</h1>
+    <div class="sub">项目编号由系统自动生成（PJ-年份-流水号），无需手填</div>
+  </div>
+
+  <div class="err" id="err"></div>
+
+  <form id="pjForm" onsubmit="return submitProject(event)">
+    <div class="sect">
+      <div class="sect-t">基本信息</div>
+
+      <div class="fld">
+        <label>项目名称 <span class="req">*</span></label>
+        <input name="name" required maxlength="255"
+               placeholder="例如：迪安诊断 · 华东大区销售总监">
+        <div class="hint">建议格式「客户简称 · 岗位名称」，列表页一行能看全</div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>客户</label>
+          <select name="client_company_id" id="clientSel">
+            <option value="">— 选择已有客户 —</option>
+            {% for c in clients %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">没有？在下面填新公司名，会自动建档</div>
+        </div>
+        <div class="fld">
+          <label>或新建客户</label>
+          <input name="client_name" placeholder="新公司全称（填了就在客户列表里新建）">
+        </div>
+      </div>
+    </div>
+
+    <div class="sect">
+      <div class="sect-t">岗位要求</div>
+
+      <div class="row">
+        <div class="fld">
+          <label>职能方向</label>
+          <input name="function_name" maxlength="64" placeholder="例如：销售 / 研发 / 财务">
+        </div>
+        <div class="fld">
+          <label>工作地点</label>
+          <input name="location" maxlength="64" placeholder="例如：杭州">
+        </div>
+      </div>
+
+      <div class="row3">
+        <div class="fld">
+          <label>薪资下限（元/月）</label>
+          <input name="salary_min" inputmode="numeric" placeholder="40000">
+        </div>
+        <div class="fld">
+          <label>薪资上限（元/月）</label>
+          <input name="salary_max" inputmode="numeric" placeholder="60000">
+        </div>
+        <div class="fld">
+          <label>招聘人数</label>
+          <input name="headcount" inputmode="numeric" placeholder="1" value="1">
+        </div>
+      </div>
+
+      <div class="fld">
+        <label>优先级</label>
+        <div class="seg" id="priSeg">
+          <button type="button" data-v="A">A 紧急</button>
+          <button type="button" data-v="B" class="on">B 正常</button>
+          <button type="button" data-v="C">C 储备</button>
+        </div>
+        <input type="hidden" name="priority" id="priVal" value="B">
+      </div>
+
+      <div class="fld">
+        <label>岗位职责</label>
+        <textarea name="description" rows="4"
+                  placeholder="这个岗位要做什么、管多少人、汇报给谁"></textarea>
+      </div>
+
+      <div class="fld">
+        <label>任职要求</label>
+        <textarea name="requirement" rows="4"
+                  placeholder="硬性条件：学历、年限、行业背景、必须带过的团队规模…"></textarea>
+      </div>
+    </div>
+
+    <div class="acts">
+      <button type="submit" class="btn btn-primary btn-lg" id="subBtn">创建项目</button>
+      <a class="btn btn-lg" href="{{ U }}/projects">取消</a>
+      <span class="s12 t3" id="tip"></span>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  // 优先级分段按钮
+  var seg = document.getElementById('priSeg');
+  var val = document.getElementById('priVal');
+  seg.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    seg.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+    b.classList.add('on');
+    val.value = b.dataset.v;
+  });
+})();
+
+function submitProject(e) {
+  e.preventDefault();
+  var btn = document.getElementById('subBtn');
+  var err = document.getElementById('err');
+  var fd = new FormData(document.getElementById('pjForm'));
+  var body = {};
+  fd.forEach(function (v, k) { body[k] = v; });
+
+  // 客户二选一：选了已有就清掉新公司名，避免后端歧义
+  if (body.client_company_id) body.client_name = '';
+
+  if (!body.name || !body.name.trim()) {
+    err.textContent = '项目名称不能为空';
+    err.style.display = 'block';
+    return false;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '创建中…';
+  err.style.display = 'none';
+
+  fetch('{{ U }}/api/create-project', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    btn.disabled = false;
+    btn.textContent = '创建项目';
+    if (d.ok) {
+      // 带上 created=1：详情页据此把「推荐人才」滚到视野内并高亮，
+      // 让「建项目 → 立刻挑人」成为一个连续动作，而不是建完就完。
+      window.location.href = '{{ U }}/projects/' + d.project_id + '?created=1';
+    } else {
+      err.textContent = d.error || '创建失败';
+      err.style.display = 'block';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }).catch(function (ex) {
+    btn.disabled = false;
+    btn.textContent = '创建项目';
+    err.textContent = '网络错误：' + ex;
+    err.style.display = 'block';
+  });
+  return false;
+}
+</script>
+{% endblock %}

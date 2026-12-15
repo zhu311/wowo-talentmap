@@ -1,0 +1,421 @@
+{% extends "base.html" %}
+{% block title %}新增人才 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.tabs2{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.tabs2 button{
+  padding:9px 18px;font-size:13px;color:var(--t2);background:none;border:none;
+  border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;
+  font-family:inherit;
+}
+.tabs2 button:hover{color:var(--t1)}
+.tabs2 button.on{color:var(--t1);border-bottom-color:var(--t1);font-weight:500}
+.pane{display:none}
+.pane.on{display:block}
+
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
+.fgrid .full{grid-column:1/-1}
+.sec-h{
+  font-size:13px;font-weight:500;color:var(--t1);margin:24px 0 12px;
+  padding-bottom:8px;border-bottom:1px solid var(--line);
+}
+.sec-h:first-child{margin-top:0}
+
+.drop{
+  border:2px dashed var(--line2);border-radius:6px;padding:48px 24px;
+  text-align:center;cursor:pointer;transition:border-color .15s,background .15s;
+  background:var(--card);
+}
+.drop:hover,.drop.over{border-color:var(--info);background:var(--info-bg)}
+.drop .ic{font-size:32px;line-height:1;margin-bottom:12px;color:var(--t3)}
+.drop strong{display:block;font-size:14px;font-weight:500;margin-bottom:6px}
+.drop .s12{color:var(--t3);line-height:1.8}
+
+.filelist{margin-top:16px}
+.fitem{
+  display:flex;align-items:center;gap:12px;padding:12px 16px;
+  border:1px solid var(--line);border-radius:4px;margin-bottom:8px;
+  background:var(--card);
+}
+.fitem .nm{flex:1;min-width:0;font-size:13px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.fitem .sz{font-size:12px;color:var(--t3);font-family:var(--mono);flex:none}
+.fitem .st{flex:none;font-size:12px}
+.fitem .rm{
+  border:none;background:none;color:var(--t3);cursor:pointer;
+  font-size:16px;line-height:1;padding:0 4px;font-family:inherit;
+}
+.fitem .rm:hover{color:var(--risk)}
+
+.res{border:1px solid var(--line);border-radius:4px;margin-bottom:8px;
+  background:var(--card);overflow:hidden}
+.res-h{
+  display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;
+  font-size:13px;
+}
+.res-h:hover{background:var(--bg)}
+.res-h .nm{flex:1;min-width:0;font-weight:500}
+.res-b{padding:0 16px 14px;font-size:12px;color:var(--t2);line-height:1.8}
+.res-b .kv{display:flex;gap:8px;padding:2px 0}
+.res-b .kv .k{color:var(--t3);width:72px;flex:none}
+.res-b .kv .v{flex:1;word-break:break-word}
+
+.busy{
+  display:none;align-items:center;gap:10px;padding:14px 16px;
+  background:var(--info-bg);color:var(--info);border-radius:4px;
+  font-size:13px;margin-top:16px;
+}
+.busy.on{display:flex}
+.spin{
+  width:14px;height:14px;border:2px solid currentColor;border-top-color:transparent;
+  border-radius:50%;animation:sp .7s linear infinite;flex:none;
+}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+{% endblock %}
+{% block body %}
+<div class="wrap">
+  <div class="ph">
+    <h1>新增人才</h1>
+    <span class="sub">手工录入或批量导入简历文件</span>
+    <a href="{{ U }}/talent" style="margin-left:auto;font-size:13px">← 返回人才列表</a>
+  </div>
+
+  <div class="tabs2">
+    <button class="on" onclick="tab('manual',this)">手工录入</button>
+    <button onclick="tab('import',this)">批量文件导入</button>
+  </div>
+
+  <!-- ========== 手工录入 ========== -->
+  <div class="pane on" id="pane-manual">
+    <form id="mForm" onsubmit="return submitManual(event)">
+      <div class="card card-b">
+        <div class="sec-h">基本信息</div>
+        <div class="fgrid">
+          <div><label class="f">姓名 <span style="color:var(--risk)">*</span></label>
+            <input type="text" name="name" required autofocus></div>
+          <div><label class="f">性别</label>
+            <select name="gender">
+              <option value="">未填</option>
+              <option>男</option><option>女</option>
+            </select></div>
+          <div><label class="f">出生年月</label>
+            <input type="date" name="birth_date"></div>
+          <div><label class="f">现居城市</label>
+            <input type="text" name="city" placeholder="杭州"></div>
+          <div><label class="f">学历</label>
+            <select name="education_level">
+              <option value="">未填</option>
+              {% for e in ['大专','本科','硕士','博士','MBA','EMBA','中专'] %}
+              <option>{{ e }}</option>
+              {% endfor %}
+            </select></div>
+          <div><label class="f">院校</label>
+            <input type="text" name="school"></div>
+          <div><label class="f">专业</label>
+            <input type="text" name="major"></div>
+          <div><label class="f">工作年限</label>
+            <input type="number" name="years_exp" min="0" max="60" step="1"></div>
+        </div>
+
+        <div class="sec-h">当前任职</div>
+        <div class="fgrid">
+          <div><label class="f">公司</label>
+            <input type="text" name="current_company" placeholder="公司全名"></div>
+          <div><label class="f">职位</label>
+            <input type="text" name="current_title"></div>
+          <div><label class="f">部门</label>
+            <input type="text" name="current_dept"></div>
+          <div><label class="f">职级</label>
+            <input type="text" name="current_level"></div>
+          <div><label class="f">汇报对象</label>
+            <input type="text" name="reports_to_name"></div>
+          <div><label class="f">下属人数</label>
+            <input type="number" name="team_size" min="0" step="1"></div>
+        </div>
+
+        <div class="sec-h">薪资与意向</div>
+        <div class="fgrid">
+          <div><label class="f">现薪（元/月）</label>
+            <input type="number" name="salary_current" min="0" step="500"></div>
+          <div><label class="f">期望薪资（元/月）</label>
+            <input type="number" name="salary_expected" min="0" step="500"></div>
+          <div class="full"><label class="f">期望补充</label>
+            <input type="text" name="salary_expected_note"
+                   placeholder="如：与上一份持平 / 具体面议"></div>
+          <div><label class="f">求职状态</label>
+            <select name="job_status">
+              <option value="">未填</option>
+              <option>在看机会</option><option>观望</option><option>不看机会</option>
+            </select></div>
+          <div><label class="f">来源渠道</label>
+            <input type="text" name="source_channel" placeholder="如：猎聘 / 转介绍"></div>
+          <div class="full"><label class="f">求职意向</label>
+            <textarea name="intent" rows="2" style="resize:vertical"></textarea></div>
+        </div>
+
+        <div class="sec-h">联系方式</div>
+        <div class="fgrid">
+          <div><label class="f">手机</label>
+            <input type="text" name="phone" autocomplete="off"></div>
+          <div><label class="f">邮箱</label>
+            <input type="text" name="email" autocomplete="off"></div>
+          <div><label class="f">微信</label>
+            <input type="text" name="wechat" autocomplete="off"></div>
+          <div><label class="f">直接入项（可选）</label>
+            <select name="project_id">
+              <option value="">不入项</option>
+              {% for p in projects %}
+              <option value="{{ p.id }}">{{ p.name }}（{{ p.code }}）</option>
+              {% endfor %}
+            </select></div>
+        </div>
+
+        <div class="alert alert-info" style="margin-top:20px">
+          联系方式加密存储（Fernet + 盲索引），仅授权角色可见明文。
+        </div>
+
+        <div id="mErr" class="alert alert-risk" style="display:none"></div>
+
+        <div style="display:flex;gap:8px;margin-top:20px">
+          <button class="btn btn-primary" type="submit" id="mBtn">保存</button>
+          <a class="btn" href="{{ U }}/talent">取消</a>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- ========== 批量导入 ========== -->
+  <div class="pane" id="pane-import">
+    {% if not llm_ok %}
+    <div class="alert alert-warn">
+      <b>未配置大模型，自动抽取不可用。</b><br>
+      当前只能解析出文本、无法自动填字段。请改用「手工录入」，
+      或在服务器配置 <code>TM_LLM_BASE_URL</code> / <code>TM_LLM_API_KEY</code> 后重启服务。
+    </div>
+    {% endif %}
+
+    <div class="card card-b">
+      <div class="sec-h">选择文件</div>
+      <div class="drop" id="drop" onclick="document.getElementById('fi').click()">
+        <div class="ic">＋</div>
+        <strong>点击选择，或把简历拖到这里</strong>
+        <div class="s12">
+          支持 {% for s in supported %}{{ s }}{% if not loop.last %}、{% endif %}{% endfor %}<br>
+          可一次选多个文件，单个不超过 12MB
+        </div>
+      </div>
+      <input type="file" id="fi" multiple style="display:none"
+             accept=".docx,.doc,.pdf,.xlsx,.xls,.txt,.md" onchange="pick(this)">
+
+      <div class="filelist" id="fl"></div>
+
+      <div class="busy" id="busy">
+        <div class="spin"></div>
+        <span id="busyTxt">正在解析…</span>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:20px">
+        <button class="btn btn-primary" type="button" id="upBtn"
+                onclick="doImport()" disabled>开始解析</button>
+        <button class="btn" type="button" onclick="clearFiles()">清空</button>
+      </div>
+
+      <div class="alert alert-info" style="margin-top:20px">
+        <b>解析规则</b>：模型只做建议，所有字段标记为
+        <span class="tag tag-warn" style="font-size:11px">待核实</span>
+        并写入溯源；顾问确认后才升级为已核实。取不到就留空，不编造。<br>
+        同名且同公司的人会自动识别为「更新已有档案」，不会重复建档。
+      </div>
+    </div>
+
+    <div id="results" style="margin-top:16px"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+var U = '{{ U }}';
+var files = [];
+
+function tab(name, btn){
+  document.querySelectorAll('.tabs2 button').forEach(function(b){ b.classList.remove('on'); });
+  document.querySelectorAll('.pane').forEach(function(p){ p.classList.remove('on'); });
+  btn.classList.add('on');
+  document.getElementById('pane-' + name).classList.add('on');
+}
+
+/* ---------- 手工录入 ---------- */
+function submitManual(e){
+  e.preventDefault();
+  var fd = new FormData(document.getElementById('mForm'));
+  var body = {};
+  fd.forEach(function(v,k){ body[k] = v; });
+  var err = document.getElementById('mErr');
+  var btn = document.getElementById('mBtn');
+  err.style.display = 'none';
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  fetch(U + '/api/create-person', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if(d.ok){
+      // created=1 让人才详情页自动聚焦「匹配项目」，入库后马上知道能推给谁
+      location.href = U + '/talent/' + d.person_id + '?created=1';
+    } else {
+      btn.disabled = false; btn.textContent = '保存';
+      err.textContent = d.error || '保存失败';
+      err.style.display = 'block';
+      window.scrollTo(0,0);
+    }
+  }).catch(function(e2){
+    btn.disabled = false; btn.textContent = '保存';
+    err.textContent = '网络错误：' + e2;
+    err.style.display = 'block';
+  });
+  return false;
+}
+
+/* ---------- 文件导入 ---------- */
+var drop = document.getElementById('drop');
+['dragenter','dragover'].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('over'); });
+});
+['dragleave','drop'].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('over'); });
+});
+drop.addEventListener('drop', function(e){
+  if(e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+});
+
+function pick(inp){ addFiles(inp.files); inp.value = ''; }
+
+function addFiles(list){
+  for(var i=0;i<list.length;i++){
+    var f = list[i];
+    if(f.size > 12*1024*1024){ alert(f.name + ' 超过 12MB，已跳过'); continue; }
+    var dup = files.some(function(x){ return x.name===f.name && x.size===f.size; });
+    if(dup) continue;
+    files.push(f);
+  }
+  renderFiles();
+}
+
+function renderFiles(){
+  var box = document.getElementById('fl');
+  box.innerHTML = '';
+  files.forEach(function(f, i){
+    var d = document.createElement('div');
+    d.className = 'fitem';
+    d.innerHTML = '<span class="nm">' + esc(f.name) + '</span>' +
+      '<span class="sz">' + fmtSize(f.size) + '</span>' +
+      '<button class="rm" title="移除">×</button>';
+    d.querySelector('.rm').onclick = function(){ files.splice(i,1); renderFiles(); };
+    box.appendChild(d);
+  });
+  document.getElementById('upBtn').disabled = files.length === 0;
+}
+
+function clearFiles(){
+  files = []; renderFiles();
+  document.getElementById('results').innerHTML = '';
+}
+
+function fmtSize(n){
+  if(n < 1024) return n + ' B';
+  if(n < 1048576) return (n/1024).toFixed(1) + ' KB';
+  return (n/1048576).toFixed(1) + ' MB';
+}
+function esc(s){
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+function doImport(){
+  if(!files.length) return;
+  var fd = new FormData();
+  fd.append('dry', '1');
+  files.forEach(function(f){ fd.append('files', f, f.name); });
+
+  var busy = document.getElementById('busy');
+  var btn = document.getElementById('upBtn');
+  busy.classList.add('on');
+  document.getElementById('busyTxt').textContent =
+    '正在解析 ' + files.length + ' 个文件（大模型抽取，每个约需 5-20 秒）…';
+  btn.disabled = true;
+
+  fetch(U + '/api/talent-import', { method:'POST', body: fd })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      busy.classList.remove('on');
+      btn.disabled = false;
+      if(!d.ok){ alert(d.error || '解析失败'); return; }
+      renderResults(d);
+    })
+    .catch(function(e){
+      busy.classList.remove('on');
+      btn.disabled = false;
+      alert('网络错误：' + e);
+    });
+}
+
+function renderResults(d){
+  var box = document.getElementById('results');
+  var html = '<div class="card card-b">';
+  html += '<div class="sec-h">解析结果：成功 ' + d.parsed + ' / 共 ' + d.total + '</div>';
+  d.results.forEach(function(r){
+    var bad = !r.ok;
+    html += '<div class="res">';
+    html += '<div class="res-h">';
+    html += '<span class="tag ' + (bad ? 'tag-risk' : (r.is_update ? 'tag-warn' : 'tag-ok')) + '">'
+          + (bad ? '失败' : (r.is_update ? '更新已有' : '新建')) + '</span>';
+    html += '<span class="nm">' + esc(r.filename) + '</span>';
+    if(r.ok){
+      html += '<span class="s12 t3">' + esc(r.name || '') + '</span>';
+      html += '<a class="s12" href="' + U + '/talent/' + r.person_id + '">查看 →</a>';
+    }
+    html += '</div>';
+
+    if(bad){
+      html += '<div class="res-b" style="color:var(--risk)">' + esc(r.error || '未知错误') + '</div>';
+      if(r.text_preview){
+        html += '<div class="res-b" style="color:var(--t3);max-height:140px;overflow:auto">'
+              + '<div style="margin-bottom:4px">取出文本预览：</div>'
+              + esc(r.text_preview) + '</div>';
+      }
+    } else {
+      var c = r.counts || {};
+      html += '<div class="res-b">';
+      html += '<div class="kv"><span class="k">公司</span><span class="v">'
+            + (c.companies || 0) + ' 家（新建 ' + ((r.counts && r.counts.companies) || 0) + '）</span></div>';
+      html += '<div class="kv"><span class="k">工作经历</span><span class="v">'
+            + (c.experiences || 0) + ' 段</span></div>';
+      html += '<div class="kv"><span class="k">溯源字段</span><span class="v">'
+            + (c.provenance || 0) + ' 条（均标记待核实）</span></div>';
+      var ex = r.extracted || {};
+      var bits = [];
+      ['current_company','current_title','city','education_level','school',
+       'years_exp','job_status'].forEach(function(k){
+        if(ex[k]) bits.push(k + '=' + ex[k]);
+      });
+      if(bits.length){
+        html += '<div class="kv"><span class="k">抽取摘要</span><span class="v">'
+              + esc(bits.join(' · ')) + '</span></div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+  });
+  html += '<div style="margin-top:16px;display:flex;gap:8px">';
+  html += '<a class="btn btn-primary" href="' + U + '/talent">去人才列表查看</a>';
+  html += '<button class="btn" type="button" onclick="clearFiles()">再导入一批</button>';
+  html += '</div></div>';
+  box.innerHTML = html;
+  box.scrollIntoView({behavior:'smooth', block:'start'});
+}
+</script>
+{% endblock %}

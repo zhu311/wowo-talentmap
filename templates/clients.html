@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}客户 · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+{% endblock %}
+{% block body %}
+<div class="shell">
+
+  {# ============ 左：树状筛选 ============
+     与客户详情页共用 _filter_pane.html 里的同一个宏。 #}
+  {{ F.client(tree, f, keyword, U ~ '/clients', True) }}
+
+  {# ============ 右：列表 ============ #}
+  <div class="main-pane">
+<div class="wrap">
+  <div class="ph">
+    <h1>客户</h1>
+    <span class="sub">共 {{ rows|length }} 家 · 含人才库中的公司实体</span>
+    {% if user.perms.edit %}
+    <a class="btn btn-primary btn-sm" style="margin-left:auto"
+       href="{{ U }}/clients/new">+ 新建客户</a>
+    {% endif %}
+  </div>
+
+  <form method="get" action="{{ U }}/clients" style="margin-bottom:16px;display:flex;gap:8px;max-width:460px">
+    <input type="text" name="keyword" value="{{ keyword or '' }}" placeholder="公司名">
+    {% if f.industry %}<input type="hidden" name="industry" value="{{ f.industry }}">{% endif %}
+    {% if f.active %}<input type="hidden" name="active" value="{{ f.active }}">{% endif %}
+    <button class="btn" type="submit">搜索</button>
+    {% if any_filter %}<a class="btn" href="{{ U }}/clients">清空</a>{% endif %}
+  </form>
+
+  <div class="card card-b flush">
+    {% if rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>公司</th>
+          <th>行业定位</th>
+          <th class="num">规模</th>
+          <th class="num">部门</th>
+          <th class="num">进行中项目</th>
+          <th class="num">联系人</th>
+          <th class="num">在库人才</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td>
+            <div style="font-weight:500">
+              <a href="{{ U }}/clients/{{ r.id }}{{ ('?' ~ qs) if qs else '' }}">{{ r.name }}</a>
+            </div>
+            <div class="s12 t3">
+              {% if r.short_name %}{{ r.short_name }}{% endif %}
+              {% if r.short_name and r.parent_name %} · {% endif %}
+              {% if r.parent_name %}隶属 {{ r.parent_name }}{% endif %}
+            </div>
+          </td>
+          <td>
+            <div class="s13">{{ r.industry or '—' }}</div>
+            {% if r.revenue %}<div class="s12 t3">营收 {{ r.revenue }}</div>{% endif %}
+            {% if r.stock_code %}<div class="s12 t3 mono">{{ r.stock_code }}</div>{% endif %}
+          </td>
+          <td class="num s13">{{ r.scale or '—' }}</td>
+          <td class="num">{{ r.org_count or '—' }}</td>
+          <td class="num">{{ r.open_projects or '—' }}</td>
+          <td class="num">{{ r.contact_count or '—' }}</td>
+          <td class="num">{{ r.person_count or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">
+      <strong>还没有客户记录</strong>
+      导入简历或建项目时会自动建档，也可以手动新增。
+    </div>
+    {% endif %}
+  </div>
+</div>
+  </div>{# /main-pane #}
+</div>{# /shell #}
+{% endblock %}
+{% block script %}
+{{ T.js() }}
+{% endblock %}

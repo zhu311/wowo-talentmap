@@ -1,0 +1,488 @@
+{% extends "base.html" %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}{{ pr.name }} · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+{{ F.css() }}
+<style>
+.phead{background:var(--card);border-bottom:1px solid var(--line);padding:24px}
+/* 为什么叫 hrow 而不是 top：base.html 里 .top 是全局顶栏，带 height:52px +
+   position:sticky + z-index:50。这里如果也叫 .top，就只覆盖了 display/gap，
+   高度仍然是 52px —— 而这一行里塞了标题+编号+7 个字段，实际要 140px 左右。
+   超出的 60px 溢出容器，.phead 的下边框正好横切在「优先级/状态/职能」
+   那排字上，看起来就是"文字被一条线穿过"。改名是最稳的修法：
+   不覆盖全局样式，也就不存在漏掉某个属性又被继承回去的问题。 */
+.phead .hrow{display:flex;justify-content:space-between;
+             align-items:flex-start;gap:24px}
+.meta{display:flex;gap:24px;flex-wrap:wrap;margin-top:16px;font-size:13px}
+.meta .m{display:flex;flex-direction:column;gap:2px}
+.meta .m .k{font-size:12px;color:var(--t3)}
+.meta .m .v{color:var(--t1)}
+
+.funnel-wrap{display:flex;gap:2px;margin:0 0 24px}
+.fstage{
+  flex:1;background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:14px;cursor:pointer;text-decoration:none;color:inherit;
+  transition:border-color .12s;
+}
+.fstage:hover{border-color:var(--line2);text-decoration:none}
+.fstage.on{border-color:var(--t1)}
+.fstage .lab{font-size:12px;color:var(--t3);display:flex;justify-content:space-between}
+.fstage .cnt{font-family:var(--mono);font-size:20px;font-weight:500;line-height:1.4}
+.fstage .bar{height:3px;background:var(--line);border-radius:2px;margin-top:8px;overflow:hidden}
+.fstage .bar i{display:block;height:100%;background:var(--t1)}
+.fstage.rej{border-color:var(--line)}
+.fstage.rej .cnt{color:var(--risk)}
+@media(max-width:900px){.funnel-wrap{flex-wrap:wrap}.fstage{min-width:calc(50% - 2px)}}
+
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:0}
+.tabs a{
+  padding:8px 14px;font-size:13px;color:var(--t2);text-decoration:none;
+  border-bottom:2px solid transparent;margin-bottom:-1px;
+}
+.tabs a:hover{color:var(--t1);text-decoration:none}
+.tabs a.on{color:var(--t1);border-bottom-color:var(--t1);font-weight:500}
+
+.cand-row{display:flex;align-items:center;gap:16px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.cand-row:last-child{border-bottom:none}
+.cand-row:hover{background:var(--hover)}
+.cand-main{flex:1;min-width:0}
+.cand-name{font-weight:500}
+.cand-sub{font-size:12px;color:var(--t3);margin-top:2px}
+.cand-stage{flex:none;text-align:right}
+.acts{display:flex;gap:6px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap}
+
+.tl{padding:0}
+.tl .it{display:flex;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
+.tl .it:last-child{border-bottom:none}
+.tl .at{font-family:var(--mono);font-size:12px;color:var(--t3);flex:none;width:104px}
+.tl .ct{flex:1;min-width:0}
+.tl .ct .who{font-weight:500}
+.tl .ct .nt{font-size:12px;color:var(--t2);margin-top:2px;line-height:1.6}
+
+.mrow{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.mrow:last-child{border-bottom:none}
+.score{font-family:var(--mono);font-size:13px;flex:none;width:36px;text-align:right}
+.hits{font-size:12px;color:var(--t2);line-height:1.6}
+/* 模型理由：限宽换行，不能撑破推荐区。
+   word-break 给长英文/编号兜底，否则一长串字母会横向溢出压到分数上。 */
+.mreason{
+  font-size:12.5px;color:var(--t2);line-height:1.65;margin-top:4px;
+  word-break:break-word;overflow-wrap:anywhere;
+}
+.mrisk{
+  font-size:12px;color:var(--warn);line-height:1.6;margin-top:3px;
+  word-break:break-word;overflow-wrap:anywhere;
+}
+/* 匹配区标题右侧：说明文字 + 按钮。
+   min-width:0 给说明文字，避免长文案把按钮挤出容器。 */
+.mhd{display:flex;align-items:center;gap:10px;flex:none;max-width:60%}
+.mhd .s12{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- 左侧筛选栏（来自 _filter_pane.html） ---------- */
+.main{flex:1;min-width:0}
+</style>
+{% endblock %}
+{% block body %}
+<div class="shell">
+
+  {# 左：与项目列表页同一份筛选栏。
+     在详情页点任一节点 → 回到按该条件筛过的列表，而不是继续留在详情页。 #}
+  {{ F.project(tree, f, g, U ~ '/projects', False) }}
+
+  <!-- 右：项目详情 -->
+  <div class="main">
+    {{ F.back(U ~ '/projects' ~ ('?' ~ back_qs if back_qs else ''), '项目列表') }}
+<div class="phead">
+  <div class="hrow">
+    <div>
+      <h1>{{ pr.name }}</h1>
+      <div class="s13 t3" style="margin-top:6px">
+        {{ pr.code }} · {{ pr.client_name or '未指定客户' }}
+        {% if pr.industry %} · {{ pr.industry }}{% endif %}
+        {% if pr.location %} · {{ pr.location }}{% endif %}
+      </div>
+      <div class="meta">
+        <div class="m"><span class="k">优先级</span>
+          <span class="v"><span class="tag {{ 'tag-risk' if pr.priority=='A' else ('tag-warn' if pr.priority=='B' else 'tag-gray') }}">{{ pr.priority or '—' }}</span></span></div>
+        <div class="m"><span class="k">状态</span><span class="v">{{ pr.status }}</span></div>
+        <div class="m"><span class="k">职能</span><span class="v">{{ pr.function_name or '—' }}</span></div>
+        <div class="m"><span class="k">薪资</span>
+          <span class="v mono">{{ pr.salary_min|money }}{% if pr.salary_max %} – {{ pr.salary_max|money }}{% endif %}</span></div>
+        <div class="m"><span class="k">招聘人数</span><span class="v mono">{{ pr.headcount or 1 }}</span></div>
+        <div class="m"><span class="k">负责人</span><span class="v">{{ pr.owner_name or '—' }}</span></div>
+        <div class="m"><span class="k">开启</span><span class="v mono">{{ pr.opened_at }}</span></div>
+      </div>
+    </div>
+    <div style="text-align:right">
+      <div class="s12 t3">Offer 率</div>
+      <div class="mono" style="font-size:24px;font-weight:500">{{ funnel.offer_rate|pct }}</div>
+      <div class="s12 t3" style="margin-top:8px">入职率 {{ funnel.onboard_rate|pct }}</div>
+      {% if user.perms.edit %}
+      <a class="btn btn-sm" style="margin-top:12px;display:inline-block"
+         href="{{ U }}/projects/{{ pr.id }}/edit">编辑项目</a>
+      {% endif %}
+      {% if user.perms.export %}
+      <a class="btn btn-sm" style="margin-top:12px;display:inline-block"
+         href="{{ U }}/export/project/{{ pr.id }}.pdf"
+         title="生成带来源脚注的 PDF 推荐报告">
+        ↓ 导出推荐报告
+      </a>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <!-- 漏斗 -->
+  <div class="funnel-wrap">
+    {% for s in funnel.stages %}
+    <a class="fstage {{ 'on' if cur_stage==s.stage }}"
+       href="{{ U }}/projects/{{ pr.id }}{{ '' if cur_stage==s.stage else '?stage='+s.stage }}">
+      <div class="lab"><span>{{ s.label }}</span><span class="mono">{{ s.count }}</span></div>
+      <div class="cnt">{{ s.at }}</div>
+      <div class="bar"><i style="width:{{ (s.rate*100)|round|int }}%"></i></div>
+    </a>
+    {% endfor %}
+    <div class="fstage rej">
+      <div class="lab"><span>已淘汰</span></div>
+      <div class="cnt">{{ funnel.rejected }}</div>
+      <div class="bar"></div>
+    </div>
+  </div>
+
+  {% if funnel.stale14 %}
+  <div class="alert alert-warn">
+    有 {{ funnel.stale14 }} 位候选人在当前阶段已超过 14 天没有动作。建议先处理这批，再考虑加新人。
+  </div>
+  {% endif %}
+
+  <div class="grid g2" style="grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)">
+    <!-- 候选人 -->
+    <div class="card card-b flush">
+      <div class="card-h">
+        <h2>{{ ('阶段：' ~ stage_labels[cur_stage]) if cur_stage else '全部候选人' }}
+          <span class="t3 s13" style="font-weight:400">（{{ cands|length }}）</span></h2>
+        {% if cur_stage %}<a class="s12" href="{{ U }}/projects/{{ pr.id }}">查看全部</a>{% endif %}
+      </div>
+
+      {% for c in cands %}
+      <div class="cand-row">
+        <div class="cand-main">
+          <div class="cand-name">
+            <a href="{{ U }}/talent/{{ c.person_id }}">{{ c.person_name }}</a>
+            {% if c.days_in_stage is not none and c.days_in_stage > 14
+                  and c.stage not in ('split_done','rejected') %}
+              <span class="tag tag-warn" style="margin-left:6px">停滞 {{ c.days_in_stage }} 天</span>
+            {% endif %}
+          </div>
+          <div class="cand-sub">
+            {{ c.current_title or '—' }}
+            {% if c.current_company_name %} · {{ c.current_company_name }}{% endif %}
+            {% if c.city %} · {{ c.city }}{% endif %}
+            {% if user.perms.view_salary and c.salary_current %}
+              · 现薪 {{ c.salary_current|money }}
+            {% endif %}
+          </div>
+          <div class="cand-sub">
+            入项 {{ c.created_at.strftime('%m-%d') }} · 当前阶段已 {{ c.days_in_stage }} 天
+            · 阶段日志 {{ c.log_count }} 条
+          </div>
+        </div>
+        <div class="cand-stage">
+          <span class="tag {{ 'tag-risk' if c.stage=='rejected' else ('tag-ok' if c.stage in ('onboarded','split_done') else 'tag-info') }}">
+            {{ c.stage_label }}
+          </span>
+          {% if c.stage not in ('split_done','rejected') %}
+          <div class="acts">
+            {% for ns in stage_next.get(c.stage, []) %}
+            <button class="btn btn-sm {{ 'btn-primary' if ns != 'rejected' }}"
+                    onclick="openAdv({{ c.id }},'{{ ns }}','{{ stage_labels.get(ns) }}',{{ 'true' if ns=='rejected' else 'false' }})">
+              {{ stage_labels.get(ns) }}
+            </button>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>这一阶段还没有人</strong>
+        从右侧「合适的人」里加进来，或在人才详情页推进。
+      </div>
+      {% endfor %}
+    </div>
+
+    <!-- 匹配推荐：实时规则 + 按需模型理由 -->
+    <div class="card card-b flush" id="matchBox">
+      <div class="card-h">
+        <h2>这个项目还有谁合适</h2>
+        <div class="mhd">
+          <span class="s12 t3" id="matchMeta">
+            {% if match_engine == 'hybrid' %}已生成匹配理由
+            {% else %}规则实时算，未生成理由{% endif %}
+          </span>
+          {% if match_llm_ok %}
+          <button class="btn btn-sm" id="btnMatch" data-side="project2person"
+                  data-id="{{ pr.id }}">生成匹配理由</button>
+          {% endif %}
+        </div>
+      </div>
+      <div id="matchMsg"></div>
+
+      {% if match_subject and not match_subject.ok %}
+      {# 项目已关闭/招满/暂停：不再推人，并说清原因。
+         这比显示一个空列表有用——顾问能立刻知道是状态问题还是真没人。 #}
+      <div class="empty">
+        <strong>项目{{ match_subject.label }}，不再推荐人选</strong>
+        状态不是「进行中」时不该再往这个项目推人。若要继续招人，
+        <a href="{{ U }}/projects/{{ pr.id }}/edit">把状态改回进行中</a>。
+      </div>
+      {% else %}
+      {% for m in matches %}
+      <div class="mrow">
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:500">
+            <a href="{{ U }}/talent/{{ m.person_id }}">{{ m.name or ('#' ~ m.person_id) }}</a>
+            {% if m.avail == 'unknown' %}
+            <span class="tag tag-gray" style="font-size:10.5px;padding:1px 5px"
+                  title="未填求职状态，不确定是否在找机会">状态未知</span>
+            {% endif %}
+          </div>
+          <div class="cand-sub">
+            {% if m.subtitle %}{{ m.subtitle }}
+            {% else %}{{ m.current_title or '—' }}
+              {% if m.current_company_name %} · {{ m.current_company_name }}{% endif %}
+              {% if m.city %} · {{ m.city }}{% endif %}
+            {% endif %}
+          </div>
+          {# 有模型理由就显示理由——这才是顾问真正要看的东西；
+             纯规则结果只有维度命中，退回显示命中标签 #}
+          {% if m.reason %}
+          <div class="mreason">{{ m.reason }}</div>
+          {% if m.risks %}
+          <div class="mrisk">风险：{{ m.risks }}</div>
+          {% endif %}
+          {% else %}
+          <div class="hits">{% for h in (m.hits or []) %}<span class="dot dot-ok"></span>{{ h }}{% if not loop.last %}　{% endif %}{% endfor %}</div>
+          {% endif %}
+        </div>
+        <div style="text-align:right;flex:none">
+          <div class="score">{{ m.score }}</div>
+          <button class="btn btn-sm" style="margin-top:6px"
+                  onclick="addCand({{ pr.id }},{{ m.person_id }},this)">加入</button>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>没有新的匹配人选</strong>
+        {% if not pr.function_name or not pr.location %}
+        这个项目的「职能」或「地点」还没填，匹配没有依据。<br>
+        <a href="{{ U }}/projects/{{ pr.id }}/edit">先补全岗位要求</a>
+        再回来看推荐，准确度会差很多。
+        {% elif rejected_count %}
+        有 {{ rejected_count }} 人条件接近但已入职其他公司或明确不考虑机会，
+        已被自动排除。其余人要么已在项目中，要么差距较大。
+        {% else %}
+        库里符合条件的人要么已在项目中，要么条件差距较大。<br>
+        可以先扩充人才库。
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 全员时间线 -->
+  <div class="card card-b flush" style="margin-top:16px">
+    <div class="card-h">
+      <h2>阶段流水（全部留痕）</h2>
+      <span class="s12 t3">最近 80 条 · 数据库层强制：改阶段必写日志</span>
+    </div>
+    <div class="tl">
+      {% for t in timeline %}
+      <div class="it">
+        <span class="at">{{ t.created_at.strftime('%m-%d %H:%M') }}</span>
+        <div class="ct">
+          <div class="who"><a href="{{ U }}/talent/{{ t.person_id }}">{{ t.person_name }}</a>
+            <span class="t3" style="font-weight:400"> {{ t.from_label }} → {{ t.to_label }}</span>
+          </div>
+          <div class="nt">{{ t.note or '' }}{% if t.op %} · {{ t.op }}{% endif %}</div>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>还没有阶段流水</strong>
+        把候选人加进来并推进，这里会逐条记录谁在什么时候把谁推到了哪一格。
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if pr.description or pr.requirement %}
+  <div class="card card-b" style="margin-top:16px">
+    {% if pr.description %}
+    <h3 style="margin-bottom:8px">项目描述</h3>
+    <div class="s13" style="line-height:1.8;white-space:pre-wrap">{{ pr.description }}</div>
+    {% endif %}
+    {% if pr.requirement %}
+    <div class="hr"></div>
+    <h3 style="margin-bottom:8px">任职要求</h3>
+    <div class="s13" style="line-height:1.8;white-space:pre-wrap">{{ pr.requirement }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+  </div><!-- /main -->
+</div><!-- /shell -->
+
+<!-- 推进弹窗（与人才详情同构） -->
+<div id="advModal" style="display:none;position:fixed;inset:0;background:var(--mask);z-index:200;
+     align-items:center;justify-content:center">
+  <div style="width:440px;background:var(--card);border-radius:6px;padding:24px">
+    <h2 id="advTitle" style="margin-bottom:16px">推进阶段</h2>
+    <form id="advForm" onsubmit="return submitAdv(event)">
+      <input type="hidden" name="pc_id" id="advPc">
+      <input type="hidden" name="to_stage" id="advStage">
+      <div id="advReasonBox" style="display:none;margin-bottom:16px">
+        <label class="f">打回原因（必填，会写入审计）</label>
+        <textarea name="reject_reason" rows="3" style="resize:vertical"></textarea>
+      </div>
+      <div id="advSalaryBox" style="display:none;margin-bottom:16px">
+        <label class="f">Offer 薪资（元/月，可选）</label>
+        <input type="number" name="offer_salary" step="100">
+      </div>
+      <div style="margin-bottom:16px">
+        <label class="f">说明（会写进阶段日志）</label>
+        <textarea name="note" rows="2" style="resize:vertical"
+                  placeholder="例如：简历已发客户 HR"></textarea>
+      </div>
+      <div id="advForceBox" style="display:none;margin-bottom:16px">
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
+          <input type="checkbox" name="force" value="1" style="width:auto;margin-top:3px">
+          <span>带疑点推荐（此人仍有低置信度字段）</span>
+        </label>
+      </div>
+      <div id="advErr" class="alert alert-risk" style="display:none"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="closeAdv()">取消</button>
+        <button type="submit" class="btn btn-primary" id="advBtn">确认推进</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+{{ T.js() }}
+<script>
+function openAdv(pcId, stage, label, isReject){
+  document.getElementById('advPc').value = pcId;
+  document.getElementById('advStage').value = stage;
+  document.getElementById('advTitle').textContent = '推进到「' + label + '」';
+  document.getElementById('advReasonBox').style.display = isReject ? 'block' : 'none';
+  document.getElementById('advSalaryBox').style.display = (stage === 'offer') ? 'block' : 'none';
+  document.getElementById('advForceBox').style.display = (stage === 'cv_sent') ? 'block' : 'none';
+  document.getElementById('advErr').style.display = 'none';
+  document.getElementById('advModal').style.display = 'flex';
+}
+function closeAdv(){
+  document.getElementById('advModal').style.display = 'none';
+  document.getElementById('advForm').reset();
+}
+function submitAdv(e){
+  e.preventDefault();
+  var fd = new FormData(document.getElementById('advForm'));
+  var body = {};
+  fd.forEach(function(v, k){ body[k] = v; });
+  if(!body.force) body.force = '';
+  document.getElementById('advBtn').disabled = true;
+  fetch('{{ U }}/api/advance', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){ return r.json(); }).then(function(d){
+    document.getElementById('advBtn').disabled = false;
+    if(d.ok){ location.reload(); }
+    else {
+      var box = document.getElementById('advErr');
+      box.textContent = d.error || '推进失败';
+      box.style.display = 'block';
+      if((d.error||'').indexOf('低置信度') >= 0){
+        document.getElementById('advForceBox').style.display = 'block';
+      }
+    }
+  }).catch(function(err){
+    document.getElementById('advBtn').disabled = false;
+    var box = document.getElementById('advErr');
+    box.textContent = '网络错误：' + err;
+    box.style.display = 'block';
+  });
+  return false;
+}
+function addCand(pjId, pId, btn){
+  btn.disabled = true;
+  fetch('{{ U }}/api/add-candidate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({project_id: pjId, person_id: pId})
+  }).then(function(r){ return r.json(); }).then(function(d){
+    if(d.ok){ location.reload(); }
+    else { btn.disabled = false; alert(d.error || '加入失败'); }
+  });
+}
+
+// 「生成匹配理由」：排序本来就是实时算的，这个按钮只负责让模型补写理由。
+// 成功后整页 reload —— 列表渲染逻辑只保留服务端一份，
+// 前端不重复实现模板，避免两边样式和字段慢慢漂移。
+(function(){
+  var btn = document.getElementById('btnMatch');
+  if(!btn) return;
+  var original = btn.textContent;
+  btn.addEventListener('click', function(){
+    var msg = document.getElementById('matchMsg');
+    btn.disabled = true;
+    btn.textContent = '正在生成…';
+    if(msg) msg.innerHTML = '<div class="note" style="margin:10px 16px">' +
+      '正在读取候选人档案并生成匹配理由，通常需要 5-15 秒。</div>';
+    var body = new URLSearchParams();
+    body.set('side', btn.dataset.side);
+    body.set('subject_id', btn.dataset.id);
+    fetch('{{ U }}/api/smart-match-run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: body.toString()
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if(d.ok){ location.reload(); return; }
+      btn.disabled = false;
+      btn.textContent = original;
+      if(msg) msg.innerHTML = '<div class="note" style="margin:10px 16px">' +
+        (d.error || '生成失败，请稍后重试') + '</div>';
+    }).catch(function(e){
+      btn.disabled = false;
+      btn.textContent = original;
+      if(msg) msg.innerHTML = '<div class="note" style="margin:10px 16px">' +
+        '请求失败：' + e.message + '</div>';
+    });
+  });
+})();
+
+// 刚建完项目跳转过来：把「推荐人才」区滚进视野并高亮两秒。
+// 不加这个，用户建完项目看到的是空漏斗，不知道下一步该干什么。
+(function(){
+  if(new URLSearchParams(location.search).get('created') !== '1') return;
+  var box = document.getElementById('matchBox');
+  if(!box) return;
+  box.scrollIntoView({behavior:'smooth', block:'start'});
+  box.style.transition = 'box-shadow .3s, border-color .3s';
+  box.style.borderColor = 'var(--info)';
+  box.style.boxShadow = '0 0 0 3px var(--info-bg)';
+  setTimeout(function(){
+    box.style.borderColor = '';
+    box.style.boxShadow = 'none';
+  }, 2600);
+  // 地址栏去掉 created，避免刷新后又跳一次
+  history.replaceState({}, '', location.pathname);
+})();
+</script>
+{% endblock %}

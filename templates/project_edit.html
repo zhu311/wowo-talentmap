@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% import "_industry_select.html" as IS %}
+{% block title %}编辑项目 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.form-wrap{max-width:860px;margin:0 auto;padding:32px 24px 80px}
+.fh{margin-bottom:28px}
+.fh h1{font-size:22px}
+.fh .sub{font-size:13px;color:var(--t3);margin-top:6px}
+.fh .sub .mono{color:var(--t2)}
+.sect{margin-bottom:28px}
+.sect-t{
+  font-size:12px;font-weight:500;color:var(--t3);letter-spacing:.6px;
+  text-transform:uppercase;margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--line);
+}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.fld{margin-bottom:16px}
+.fld label{display:block;font-size:12px;color:var(--t2);margin-bottom:5px}
+.fld label .req{color:var(--risk);margin-left:2px}
+.fld input,.fld select,.fld textarea{
+  width:100%;padding:7px 10px;border:1px solid var(--line2);border-radius:4px;
+  font-size:13px;font-family:inherit;background:var(--card);color:var(--t1);
+}
+.fld input:focus,.fld select:focus,.fld textarea:focus{
+  outline:none;border-color:var(--info);
+}
+.fld textarea{resize:vertical;line-height:1.7}
+.fld .hint{font-size:11px;color:var(--t3);margin-top:4px}
+.err{
+  background:var(--risk-bg);color:var(--risk);border:1px solid var(--risk-line);
+  border-radius:4px;padding:10px 12px;font-size:13px;margin-bottom:16px;display:none;
+}
+.ok{
+  background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line);
+  border-radius:4px;padding:10px 12px;font-size:13px;margin-bottom:16px;display:none;
+}
+.acts{display:flex;gap:10px;align-items:center;padding-top:8px}
+.btn-lg{padding:8px 22px;font-size:13px}
+.seg{display:flex;gap:0;border:1px solid var(--line2);border-radius:4px;overflow:hidden;width:fit-content}
+.seg button{
+  padding:6px 18px;font-size:13px;font-family:inherit;border:none;
+  background:var(--card);color:var(--t2);cursor:pointer;
+}
+.seg button.on{background:var(--t1);color:var(--on-solid)}
+.seg button+button{border-left:1px solid var(--line2)}
+.ro{
+  background:var(--bg);border:1px solid var(--line);border-radius:4px;
+  padding:7px 10px;font-size:13px;color:var(--t2);
+}
+</style>
+{% endblock %}
+{% block body %}
+<div class="form-wrap">
+  <div class="fh">
+    <h1>编辑项目</h1>
+    <div class="sub">编号 <span class="mono">{{ pr.code }}</span> 不可修改
+      · 编号一旦对外发出就是引用凭据，改了会让简历、合同对不上</div>
+  </div>
+
+  <div class="err" id="err"></div>
+  <div class="ok" id="ok"></div>
+
+  <form id="pjForm" onsubmit="return saveProject(event)">
+    <input type="hidden" name="project_id" value="{{ pr.id }}">
+
+    <div class="sect">
+      <div class="sect-t">基本信息</div>
+
+      <div class="fld">
+        <label>项目名称 <span class="req">*</span></label>
+        <input name="name" required maxlength="255" value="{{ pr.name }}">
+        <div class="hint">建议格式「客户简称 · 岗位名称」，列表页一行能看全</div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>客户</label>
+          <select name="client_company_id" id="clientSel">
+            <option value="">— 不改变 / 用下面的新公司名 —</option>
+            {% for c in clients %}
+            <option value="{{ c.id }}" {{ 'selected' if c.id == pr.client_company_id }}>
+              {{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">当前：{{ pr.client_name or '未指定' }}</div>
+        </div>
+        <div class="fld">
+          <label>改为新客户（填了就在客户列表里建档）</label>
+          <input name="client_name" placeholder="新公司全称，留空表示不改">
+        </div>
+      </div>
+    </div>
+
+    <div class="sect">
+      <div class="sect-t">岗位要求</div>
+
+      <div class="row">
+        <div class="fld">
+          <label>行业</label>
+          {{ IS.select(industries.tree, 'industry', pr.industry) }}
+        </div>
+        <div class="fld">
+          <label>职能方向</label>
+          <input name="function_name" maxlength="64" value="{{ pr.function_name or '' }}"
+                 placeholder="例如：销售 / 研发 / 财务">
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>工作地点</label>
+          <input name="location" maxlength="64" value="{{ pr.location or '' }}"
+                 placeholder="例如：杭州">
+        </div>
+        <div class="fld">
+          <label>负责人</label>
+          <select name="owner_id">
+            {% for u in owners %}
+            <option value="{{ u.id }}" {{ 'selected' if u.id == pr.owner_id }}>
+              {{ u.display_name or u.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="row3">
+        <div class="fld">
+          <label>薪资下限（元/月）</label>
+          <input name="salary_min" inputmode="numeric"
+                 value="{{ pr.salary_min|int if pr.salary_min else '' }}">
+        </div>
+        <div class="fld">
+          <label>薪资上限（元/月）</label>
+          <input name="salary_max" inputmode="numeric"
+                 value="{{ pr.salary_max|int if pr.salary_max else '' }}">
+        </div>
+        <div class="fld">
+          <label>招聘人数</label>
+          <input name="headcount" inputmode="numeric" value="{{ pr.headcount or 1 }}">
+        </div>
+      </div>
+
+      <div class="fld">
+        <label>优先级</label>
+        <div class="seg" id="priSeg">
+          <button type="button" data-v="A" class="{{ 'on' if pr.priority=='A' }}">A 紧急</button>
+          <button type="button" data-v="B" class="{{ 'on' if pr.priority=='B' }}">B 正常</button>
+          <button type="button" data-v="C" class="{{ 'on' if pr.priority=='C' }}">C 储备</button>
+        </div>
+        <input type="hidden" name="priority" id="priVal" value="{{ pr.priority or 'B' }}">
+      </div>
+
+      <div class="fld">
+        <label>项目状态</label>
+        <div class="seg" id="stSeg">
+          <button type="button" data-v="open" class="{{ 'on' if pr.status=='open' }}">进行中</button>
+          <button type="button" data-v="paused" class="{{ 'on' if pr.status=='paused' }}">暂停</button>
+          <button type="button" data-v="filled" class="{{ 'on' if pr.status=='filled' }}">已招满</button>
+          <button type="button" data-v="closed" class="{{ 'on' if pr.status=='closed' }}">已关闭</button>
+        </div>
+        <input type="hidden" name="status" id="stVal" value="{{ pr.status or 'open' }}">
+        <div class="hint">改到「已招满 / 已关闭」会自动记录关闭日期；改回「进行中」会清空该日期。</div>
+      </div>
+
+      <div class="fld">
+        <label>岗位职责</label>
+        <textarea name="description" rows="4">{{ pr.description or '' }}</textarea>
+      </div>
+
+      <div class="fld">
+        <label>任职要求</label>
+        <textarea name="requirement" rows="4">{{ pr.requirement or '' }}</textarea>
+      </div>
+    </div>
+
+    <div class="acts">
+      <button type="submit" class="btn btn-primary btn-lg" id="subBtn">保存修改</button>
+      <a class="btn btn-lg" href="{{ U }}/projects/{{ pr.id }}">返回项目</a>
+      <span class="s12 t3" id="tip"></span>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  // 分段按钮：优先级 + 状态共用一个绑定逻辑
+  function bindSeg(segId, valId) {
+    var seg = document.getElementById(segId);
+    var val = document.getElementById(valId);
+    if (!seg || !val) return;
+    seg.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      seg.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on');
+      val.value = b.dataset.v;
+    });
+  }
+  bindSeg('priSeg', 'priVal');
+  bindSeg('stSeg', 'stVal');
+})();
+
+function saveProject(e) {
+  e.preventDefault();
+  var btn = document.getElementById('subBtn');
+  var err = document.getElementById('err');
+  var ok = document.getElementById('ok');
+  var fd = new FormData(document.getElementById('pjForm'));
+  var body = {};
+  fd.forEach(function (v, k) { body[k] = v; });
+
+  // 选了已有客户就清掉新公司名，避免后端两边都拿到
+  if (body.client_company_id) body.client_name = '';
+
+  if (!body.name || !body.name.trim()) {
+    err.textContent = '项目名称不能为空';
+    err.style.display = 'block';
+    return false;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  err.style.display = 'none';
+  ok.style.display = 'none';
+
+  fetch('{{ U }}/api/update-project', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    btn.disabled = false;
+    btn.textContent = '保存修改';
+    if (d.ok) {
+      ok.textContent = '已保存，正在返回项目详情…';
+      ok.style.display = 'block';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // 稍等一下让用户看到成功提示，再跳回去看结果
+      setTimeout(function () {
+        window.location.href = '{{ U }}/projects/' + d.project_id;
+      }, 600);
+    } else {
+      err.textContent = d.error || '保存失败';
+      err.style.display = 'block';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }).catch(function (ex) {
+    btn.disabled = false;
+    btn.textContent = '保存修改';
+    err.textContent = '网络错误：' + ex;
+    err.style.display = 'block';
+  });
+  return false;
+}
+</script>
+{% endblock %}

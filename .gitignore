@@ -1,0 +1,30 @@
+# 真实配置文件不进仓库
+conf/db.env
+conf/llm.env
+conf/secret.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 数据库备份：含真实业务数据，绝不能提交
+*.dump
+*.sql.gz
+backups/
+
+# 上传的附件与导出
+uploads/
+exports/
+*.pdf
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log

@@ -1,0 +1,490 @@
+{% extends "base.html" %}
+{% block title %}字典管理 · 人才地图{% endblock %}
+
+{# 递归渲染一行条目 + 它的所有子孙。
+   为什么用宏递归而不是写死两层：数据库是 parent_id 自引用，本来就没有层数上限。
+   写死两层的话，三级条目在界面上既看不见也加不了。
+   缩进按 depth 给左内边距，层级再深也不会挤成一团。 #}
+{% macro row(node) %}
+  {% for s in node.children %}
+  <div class="i {{ 'off' if not s.is_active }}" data-name="{{ s.name|lower }}"
+       data-off="{{ 0 if s.is_active else 1 }}" data-level="{{ s.depth }}"
+       style="padding-left:{{ 8 + (s.depth - 1) * 16 }}px">
+    {% if s.children %}
+    <span class="tw" title="有下级">▾</span>
+    {% else %}
+    <span class="tw"></span>
+    {% endif %}
+    <span class="nm" title="{{ s.name }}">{{ s.name }}</span>
+    {% if s.code %}<span class="cnt">{{ s.code }}</span>{% endif %}
+    {% if usage.get(s.name) %}
+    <span class="cnt" title="被引用">{{ usage.get(s.name) }}</span>
+    {% endif %}
+    {% if s.children %}
+    <span class="cnt">{{ s.children|length }}</span>
+    {% endif %}
+    {% if user.perms.manage_dicts %}
+    <span class="ops">
+      <button class="o" onclick="dpMove({{ s.id }}, 'up')" title="上移">↑</button>
+      <button class="o" onclick="dpMove({{ s.id }}, 'down')" title="下移">↓</button>
+      <button class="o" onclick="dpEdit({{ s.id }})">改</button>
+      <button class="o" onclick="dpAdd({{ s.id }})">+子项</button>
+      <button class="o del" onclick="dpDel({{ s.id }})">删</button>
+    </span>
+    {% endif %}
+  </div>
+  {% if s.children %}{{ row(s) }}{% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% block head %}
+<style>
+/* 左侧字典类型 / 右侧条目 —— 后面字典会越来越多，纵向列表比横向标签页好扩展 */
+.dw{
+  display:grid;grid-template-columns:232px minmax(0,1fr);
+  gap:0;height:calc(100vh - 52px);overflow:hidden;
+}
+.dw-side{
+  border-right:1px solid var(--line);background:var(--card);
+  overflow-y:auto;padding:16px 0;
+}
+.dw-main{overflow-y:auto;padding:24px 28px 60px}
+@media(max-width:900px){
+  .dw{grid-template-columns:1fr;height:auto;overflow:visible}
+  .dw-side{border-right:none;border-bottom:1px solid var(--line)}
+  .dw-main{overflow:visible}
+}
+
+.dt-h{
+  font-size:11px;color:var(--t3);letter-spacing:.6px;text-transform:uppercase;
+  padding:0 18px 8px;
+}
+.dt{
+  display:flex;align-items:center;gap:8px;padding:8px 18px;
+  font-size:13px;color:var(--t1);text-decoration:none;border-left:2px solid transparent;
+}
+.dt:hover{background:var(--bg)}
+.dt.on{background:var(--bg);border-left-color:var(--t1);font-weight:500}
+/* 名字要能收缩：不加 min-width:0，flex 子项会按内容宽度撑开，
+   长字典名会把右边的计数挤出去压在一起 */
+.dt>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dt .n{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--t3);flex:none}
+.dt .d{font-size:11px;color:var(--t3);display:block;margin-top:2px}
+
+.dh{display:flex;align-items:baseline;gap:10px;margin-bottom:4px;flex-wrap:wrap}
+.dh h1{font-size:19px}
+.dh .desc{font-size:12.5px;color:var(--t3);flex:1;min-width:200px}
+.dh .stat{font-size:12px;color:var(--t3);font-family:var(--mono)}
+
+.tools{
+  display:flex;gap:8px;align-items:center;margin:16px 0 12px;
+  padding-bottom:12px;border-bottom:1px solid var(--line);
+}
+.tools input[type=search]{
+  width:220px;padding:5px 10px;border:1px solid var(--line2);border-radius:4px;
+  font-size:13px;font-family:inherit;background:var(--card);color:var(--t1);
+}
+.tools .sp{flex:1}
+
+/* 条目：分组卡片 */
+.g{border:1px solid var(--line);border-radius:6px;margin-bottom:10px;background:var(--card)}
+.g-h{
+  display:flex;align-items:center;gap:8px;padding:10px 14px;
+  border-bottom:1px solid var(--line);background:var(--bg);
+  border-radius:6px 6px 0 0;
+}
+/* 大类名占据剩余宽度并允许收缩；右侧计数、标签、操作区都不收缩 */
+.g-h .nm{flex:1;min-width:0;font-size:13.5px;font-weight:500;
+         overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-h .cnt{font-family:var(--mono);font-size:11px;color:var(--t3);flex:none}
+.g-h .use{
+  font-size:11px;background:var(--card);border:1px solid var(--line2);
+  border-radius:3px;padding:0 5px;color:var(--t2);flex:none;white-space:nowrap;
+}
+.g-h .ops{margin-left:auto;display:flex;gap:5px;flex:none}
+.g-b{padding:4px 14px 10px;display:grid;
+     grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 14px}
+
+.i{
+  display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:4px;
+  font-size:12.5px;min-height:26px;
+}
+.i:hover{background:var(--bg)}
+/* 名称占据剩余空间并允许收缩：min-width:0 必须显式给，
+   否则 flex 子项按内容宽度撑开，长名会顶到右边的计数和按钮上。
+   flex:1 让它吃满剩余宽度，省略号才有意义。 */
+.i .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+       white-space:nowrap}
+.i .cnt{font-family:var(--mono);font-size:11px;color:var(--t3);flex:none}
+/* 操作按钮默认不占位（display:none），悬浮才出现。
+   常驻会白占 112px，把长长的字典名挤成省略号。 */
+.i .ops{display:none;gap:3px;margin-left:auto;flex:none}
+.i:hover .ops{display:flex}
+.i.off{opacity:.42}
+.i.off .nm{text-decoration:line-through}
+
+/* 层级箭头占位：没有下级的条目也保留同宽空白，
+   否则同一层的名字会左对齐错位，看起来像两层混在一起 */
+.i .tw{
+  flex:none;width:10px;font-size:9px;color:var(--t3);text-align:center;
+  line-height:1;
+}
+
+button.o{
+  font-size:11px;padding:1px 7px;border:1px solid var(--line2);
+  background:var(--card);border-radius:3px;cursor:pointer;
+  font-family:inherit;color:var(--t2);line-height:1.6;
+}
+button.o:hover{border-color:var(--info);color:var(--info)}
+button.o.del:hover{border-color:var(--risk);color:var(--risk)}
+button.o:disabled{opacity:.3;cursor:not-allowed}
+button.o:disabled:hover{border-color:var(--line2);color:var(--t2)}
+
+/* 扁平字典（无层级）直接铺格 */
+.flat{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));
+      gap:2px 14px;border:1px solid var(--line);border-radius:6px;
+      padding:10px 14px;background:var(--card)}
+
+.hint{
+  background:var(--bg);border:1px solid var(--line);border-radius:5px;
+  padding:10px 14px;font-size:12.5px;color:var(--t2);line-height:1.75;
+  margin-bottom:16px;
+}
+.hint b{color:var(--t1);font-weight:500}
+
+/* 弹窗 */
+.dm{
+  display:none;position:fixed;inset:0;background:var(--mask);z-index:210;
+  align-items:center;justify-content:center;padding:24px;
+}
+.dm.on{display:flex}
+.dm-box{
+  width:440px;background:var(--card);border-radius:6px;padding:24px;
+  max-height:88vh;overflow-y:auto;
+}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="dw">
+
+  {# ---------- 左：字典类型 ---------- #}
+  <aside class="dw-side">
+    <div class="dt-h">字典类型（{{ types|length }}）</div>
+    {% for t in types %}
+    <a class="dt {{ 'on' if t.code == cur }}" href="{{ U }}/dicts?type={{ t.code }}">
+      <span>
+        {{ t.name }}
+        {% if t.is_system %}<span class="s12 t3"> </span>{% endif %}
+      </span>
+      <span class="n">{{ t.n_active }}</span>
+    </a>
+    {% endfor %}
+
+    <div style="padding:20px 18px 0">
+      <div class="s12 t3" style="line-height:1.75">
+        加一类新字典不用改代码：往 <span class="mono">dict_types</span> 加一行，
+        这里就自动出现。
+      </div>
+    </div>
+  </aside>
+
+  {# ---------- 右：条目维护 ---------- #}
+  <div class="dw-main">
+
+    <div class="dh">
+      <h1>{{ meta.name }}</h1>
+      <span class="stat">{{ n_all }} 条 · 启用 {{ n_active }}</span>
+      <a class="btn btn-sm" href="{{ U }}/dicts?type={{ cur }}" style="margin-left:auto">刷新</a>
+      {% if user.perms.manage_dicts %}
+      <button class="btn btn-sm btn-primary" onclick="dpAdd(null)">
+        + 新增{{ '大类' if meta.has_parent else '条目' }}
+      </button>
+      {% endif %}
+    </div>
+    <div class="desc" style="font-size:12.5px;color:var(--t3);margin-bottom:14px">
+      {{ meta.description or '' }}
+    </div>
+
+    <div class="hint">
+      <b>删除会被拦。</b>条目一旦被业务数据引用（客户、候选人或项目），
+      删除会被拒绝 —— 硬删会让历史数据的这个字段变成孤儿值，报表口径就断了。
+      正确做法是「停用」：停用后新建时不再出现在下拉里，历史数据原样保留。
+      {% if meta.has_parent %}
+      <br><b>可以多层。</b>任意条目下都能继续加子项，深度不限
+      （{% if max_depth > 1 %}当前最深 {{ max_depth }} 层{% else %}目前还是一层{% endif %}）。
+      被引用的条目不能删，需连同下级一起处理。
+      {% endif %}
+    </div>
+
+    <div class="tools">
+      <input type="search" id="q" placeholder="过滤条目…" oninput="filterItems(this.value)">
+      <span class="sp"></span>
+      {% if user.perms.manage_dicts %}
+      <label class="s12 t3" style="display:flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="showOff" onchange="filterItems(document.getElementById('q').value)">
+        显示已停用
+      </label>
+      {% endif %}
+    </div>
+
+    {% if meta.has_parent %}
+      {# ---- 多级树 ----
+         用递归宏渲染，不写死两层。
+         之前是「大类卡片 + 一层子项平铺」，三级条目在界面上完全没有入口，
+         连「+子项」按钮都只出现在大类卡头——用户想加三级无从下手。 #}
+      {% for g in roots %}
+      <div class="g" data-name="{{ g.name|lower }}" data-level="{{ g.depth }}">
+        <div class="g-h">
+          <span class="nm">{{ g.name }}</span>
+          {% if g.code %}<span class="cnt">{{ g.code }}</span>{% endif %}
+          {% if not g.is_active %}<span class="use" style="color:var(--risk)">停用</span>{% endif %}
+          {% if usage.get(g.name) %}
+          <span class="use" title="被业务数据引用">{{ usage.get(g.name) }} 处引用</span>
+          {% endif %}
+          <span class="cnt">{{ g.children|length }} 子项</span>
+          {% if user.perms.manage_dicts %}
+          <span class="ops">
+            <button class="o" onclick="dpMove({{ g.id }}, 'up')" title="上移">↑</button>
+            <button class="o" onclick="dpMove({{ g.id }}, 'down')" title="下移">↓</button>
+            <button class="o" onclick="dpEdit({{ g.id }})">改</button>
+            <button class="o" onclick="dpAdd({{ g.id }})">+子项</button>
+            <button class="o del" onclick="dpDel({{ g.id }})">删</button>
+          </span>
+          {% endif %}
+        </div>
+        {% if g.children %}
+        <div class="g-b">
+          {{ row(g) }}
+        </div>
+        {% else %}
+        <div class="g-b"><div class="s12 t3" style="padding:6px 0">
+          还没有子项。可以点「+子项」添加细分。
+        </div></div>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>还没有任何{{ meta.name }}</strong>
+        点右上角「新增{{ '大类' if meta.has_parent else '条目' }}」开始添加。
+      </div>
+      {% endfor %}
+
+    {% else %}
+      {# ---- 扁平字典 ---- #}
+      <div class="flat" id="flatBox">
+        {% for s in items %}
+        <div class="i {{ 'off' if not s.is_active }}" data-name="{{ s.name|lower }}"
+             data-off="{{ 0 if s.is_active else 1 }}">
+          <span class="nm" title="{{ s.name }}">{{ s.name }}</span>
+          {% if s.code %}<span class="cnt">{{ s.code }}</span>{% endif %}
+          {% if usage.get(s.name) %}
+          <span class="cnt" title="被引用">{{ usage.get(s.name) }}</span>
+          {% endif %}
+          {% if user.perms.manage_dicts %}
+          <span class="ops">
+            <button class="o" onclick="dpMove({{ s.id }}, 'up')" title="上移">↑</button>
+            <button class="o" onclick="dpMove({{ s.id }}, 'down')" title="下移">↓</button>
+            <button class="o" onclick="dpEdit({{ s.id }})">改</button>
+            <button class="o del" onclick="dpDel({{ s.id }})">删</button>
+          </span>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="s12 t3" style="padding:8px 0">
+          还没有条目。点右上角「新增条目」开始添加。
+        </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    {% if not user.perms.manage_dicts %}
+    <div class="s12 t3" style="margin-top:16px">
+      当前账号无编辑权限，只能查看。需要维护字典请联系管理员。
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{# ---------- 编辑弹窗 ---------- #}
+<div class="dm" id="dpModal">
+  <div class="dm-box">
+    <h2 style="margin-bottom:4px" id="dpTitle">新增条目</h2>
+    <div class="s12 t3" style="margin-bottom:16px" id="dpHint"></div>
+    <form onsubmit="return dpSubmit(event)">
+      <input type="hidden" name="dtype" value="{{ cur }}">
+      <input type="hidden" name="id" id="dpId">
+      <input type="hidden" name="parent_id" id="dpParent">
+
+      <div style="margin-bottom:12px">
+        <label class="f">名称</label>
+        <input name="name" id="dpName" required maxlength="128">
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div style="flex:1">
+          <label class="f">编码（可选）</label>
+          <input name="code" id="dpCode" maxlength="32">
+        </div>
+        <div style="flex:1">
+          <label class="f">排序（小的在前）</label>
+          <input name="sort_order" id="dpSort" type="number" value="0">
+        </div>
+      </div>
+      <div style="margin-bottom:12px">
+        <label class="f">说明（可选）</label>
+        <input name="note" id="dpNote" maxlength="200">
+      </div>
+      <div style="margin-bottom:16px">
+        <label class="f">状态</label>
+        <select name="is_active" id="dpActive">
+          <option value="1">启用（新建时可选）</option>
+          <option value="0">停用（历史保留，新建不再可选）</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="dpClose()">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+    <div id="dpMsg" class="s12" style="margin-top:8px;display:none"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+var CUR = {{ cur|tojson }};
+var HAS_PARENT = {{ 'true' if meta.has_parent else 'false' }};
+var ITEMS = {};
+{% for r in items %}
+ITEMS[{{ r.id }}] = {
+  id: {{ r.id }}, name: {{ r.name|tojson }},
+  parent_id: {{ r.parent_id|tojson }}, code: {{ (r.code or '')|tojson }},
+  sort_order: {{ r.sort_order or 0 }}, note: {{ (r.note or '')|tojson }},
+  is_active: {{ 'true' if r.is_active else 'false' }}
+};
+{% endfor %}
+
+function _post(url, body){
+  return fetch(url, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){ return r.json(); });
+}
+
+function dpAdd(parentId){
+  var m = document.getElementById('dpModal');
+  document.getElementById('dpId').value = '';
+  document.getElementById('dpParent').value = parentId || '';
+  document.getElementById('dpTitle').textContent =
+    parentId ? '新增子项' : (HAS_PARENT ? '新增大类' : '新增条目');
+  document.getElementById('dpHint').textContent =
+    parentId ? ('将挂在「' + (ITEMS[parentId] ? ITEMS[parentId].name : '') + '」之下')
+             : '';
+  document.getElementById('dpName').value = '';
+  document.getElementById('dpCode').value = '';
+  document.getElementById('dpSort').value = 0;
+  document.getElementById('dpNote').value = '';
+  document.getElementById('dpActive').value = '1';
+  document.getElementById('dpMsg').style.display = 'none';
+  m.classList.add('on');
+  document.getElementById('dpName').focus();
+}
+
+function dpEdit(id){
+  var d = ITEMS[id];
+  if (!d) return;
+  document.getElementById('dpId').value = id;
+  document.getElementById('dpParent').value = d.parent_id || '';
+  document.getElementById('dpTitle').textContent = '编辑条目';
+  document.getElementById('dpHint').textContent =
+    d.parent_id ? ('所属大类：' + (ITEMS[d.parent_id] ? ITEMS[d.parent_id].name : ''))
+                : '';
+  document.getElementById('dpName').value = d.name;
+  document.getElementById('dpCode').value = d.code || '';
+  document.getElementById('dpSort').value = d.sort_order;
+  document.getElementById('dpNote').value = d.note || '';
+  document.getElementById('dpActive').value = d.is_active ? '1' : '0';
+  document.getElementById('dpMsg').style.display = 'none';
+  document.getElementById('dpModal').classList.add('on');
+  document.getElementById('dpName').focus();
+}
+
+function dpClose(){
+  document.getElementById('dpModal').classList.remove('on');
+}
+
+function dpSubmit(e){
+  e.preventDefault();
+  var f = e.target;
+  var body = {
+    dtype: CUR,
+    id: f.id.value ? parseInt(f.id.value, 10) : null,
+    parent_id: f.parent_id.value ? parseInt(f.parent_id.value, 10) : null,
+    name: f.name.value.trim(),
+    code: f.code.value.trim(),
+    sort_order: parseInt(f.sort_order.value || '0', 10),
+    note: f.note.value.trim(),
+    is_active: f.is_active.value === '1'
+  };
+  _post('{{ U }}/api/dict-save', body).then(function(d){
+    if (d.ok) { location.reload(); return; }
+    var m = document.getElementById('dpMsg');
+    m.style.display = 'block';
+    m.style.color = 'var(--risk)';
+    m.textContent = d.error || '保存失败';
+  }).catch(function(){
+    var m = document.getElementById('dpMsg');
+    m.style.display = 'block'; m.style.color = 'var(--risk)';
+    m.textContent = '网络异常，请重试';
+  });
+  return false;
+}
+
+function dpDel(id){
+  var d = ITEMS[id];
+  if (!d) return;
+  if (!confirm('确定删除「' + d.name + '」？\n\n被业务数据引用时会拒绝删除。')) return;
+  _post('{{ U }}/api/dict-delete', {id: id}).then(function(r){
+    if (r.ok) { location.reload(); return; }
+    alert(r.error || '删除失败');
+  }).catch(function(){ alert('网络异常，请重试'); });
+}
+
+function dpMove(id, dir){
+  _post('{{ U }}/api/dict-reorder', {id: id, dir: dir}).then(function(r){
+    if (r.ok) { location.reload(); return; }
+    alert(r.error || '调整失败');
+  }).catch(function(){ alert('网络异常，请重试'); });
+}
+
+/* 过滤：按名称匹配，同时处理「显示停用」开关 */
+function filterItems(kw){
+  kw = (kw || '').trim().toLowerCase();
+  var showOff = document.getElementById('showOff');
+  var showOffOn = showOff ? showOff.checked : false;
+
+  var nodes = document.querySelectorAll('.i');
+  nodes.forEach(function (el) {
+    var name = el.dataset.name || '';
+    var off = el.dataset.off === '1';
+    var hit = !kw || name.indexOf(kw) >= 0;
+    var vis = hit && (showOffOn || !off);
+    el.style.display = vis ? '' : 'none';
+  });
+
+  // 分组：整组无可见子项就隐藏
+  document.querySelectorAll('.g').forEach(function (g) {
+    var gname = (g.dataset.name || '');
+    var ghit = !kw || gname.indexOf(kw) >= 0;
+    var visKids = Array.prototype.filter.call(
+      g.querySelectorAll('.i'), function (el) { return el.style.display !== 'none'; });
+    g.style.display = (ghit || visKids.length) ? '' : 'none';
+  });
+}
+
+document.getElementById('dpModal').addEventListener('click', function (e) {
+  if (e.target === this) dpClose();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,388 @@
+{% extends "base.html" %}
+{% import "_industry_select.html" as IS %}
+{% block title %}新建客户 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.form-wrap{max-width:760px;margin:0 auto;padding:32px 24px 80px}
+.fh{margin-bottom:28px}
+.fh h1{font-size:22px}
+.fh .sub{font-size:13px;color:var(--t3);margin-top:6px}
+.sect{margin-bottom:28px}
+.sect-t{
+  font-size:12px;font-weight:500;color:var(--t3);letter-spacing:.6px;
+  text-transform:uppercase;margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--line);
+}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.fld{margin-bottom:16px}
+.fld label{display:block;font-size:12px;color:var(--t2);margin-bottom:5px}
+.fld label .req{color:var(--risk);margin-left:2px}
+.fld input,.fld select,.fld textarea{
+  width:100%;padding:7px 10px;border:1px solid var(--line2);border-radius:4px;
+  font-size:13px;font-family:inherit;background:var(--card);color:var(--t1);
+}
+.fld input:focus,.fld select:focus,.fld textarea:focus{outline:none;border-color:var(--info)}
+.fld textarea{resize:vertical;line-height:1.7}
+.fld .hint{font-size:11px;color:var(--t3);margin-top:4px}
+.err{
+  background:var(--risk-bg);color:var(--risk);border:1px solid var(--risk-line);
+  border-radius:4px;padding:10px 12px;font-size:13px;margin-bottom:16px;display:none;
+}
+.ok{
+  background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line);
+  border-radius:4px;padding:10px 12px;font-size:13px;margin-bottom:16px;display:none;
+}
+.acts{display:flex;gap:10px;align-items:center;padding-top:8px}
+.btn-lg{padding:8px 22px;font-size:13px}
+
+/* AI 补全 */
+.enrich-bar{
+  display:flex;align-items:center;gap:10px;padding:12px 14px;
+  background:var(--bg);border:1px solid var(--line);border-radius:6px;
+  margin-bottom:20px;
+}
+.enrich-bar .t{font-size:13px;color:var(--t2);flex:1}
+.enrich-bar .t b{color:var(--t1);font-weight:500}
+.ai-tag{
+  font-size:11px;background:var(--info-bg);color:var(--info);
+  border-radius:3px;padding:1px 5px;margin-left:6px;
+}
+.warnbox{
+  background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:4px;
+  padding:10px 12px;font-size:12px;color:var(--warn);line-height:1.7;
+  margin-bottom:14px;display:none;
+}
+.preview{
+  border:1px solid var(--line2);border-radius:6px;padding:16px;
+  margin-bottom:20px;display:none;background:var(--card);
+}
+.preview.on{display:block}
+.preview h3{font-size:14px;margin-bottom:4px}
+.preview .meta{font-size:12px;color:var(--t3);margin-bottom:12px}
+.pv-row{
+  display:grid;grid-template-columns:96px 1fr auto;gap:10px;align-items:center;
+  padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;
+}
+.pv-row:last-child{border-bottom:none}
+.pv-row .k{color:var(--t3);font-size:12px}
+.pv-row .v{color:var(--t1);word-break:break-word}
+.pv-row .v.empty{color:var(--t3);font-style:italic}
+.pv-row input[type=checkbox]{cursor:pointer}
+.pv-row .old{font-size:11px;color:var(--t3)}
+</style>
+{% endblock %}
+{% block body %}
+<div class="form-wrap">
+  <div class="fh">
+    <h1>新建客户</h1>
+    <div class="sub">
+      客户与人才库的任职公司共用一张表，建好后可以在 Mapping 里看到这家公司下的人
+    </div>
+  </div>
+
+  <div class="err" id="err"></div>
+  <div class="ok" id="ok"></div>
+
+  {# AI 补全：先填公司名，让模型推断，确认后再创建 #}
+  <div class="enrich-bar">
+    <div class="t">
+      填好<b>公司全称</b>后可以点右侧，让大模型补全行业、规模、营收、上市代码等信息
+    </div>
+    <button type="button" class="btn" id="aiBtn" onclick="aiEnrich()">AI 补全信息</button>
+  </div>
+
+  <div class="warnbox" id="aiWarn"></div>
+
+  {# 补全结果预览：逐项勾选，确认后回填表单 #}
+  <div class="preview" id="pv">
+    <h3>AI 推断结果<span class="ai-tag" id="pvConf"></span></h3>
+    <div class="meta" id="pvNote"></div>
+    <div id="pvRows"></div>
+    <div style="margin-top:14px;display:flex;gap:8px">
+      <button type="button" class="btn btn-primary btn-sm" onclick="applyPreview()">
+        勾选的填入表单
+      </button>
+      <button type="button" class="btn btn-sm" onclick="closePreview()">忽略</button>
+    </div>
+  </div>
+
+  <form id="clForm" onsubmit="return submitClient(event)">
+    <div class="sect">
+      <div class="sect-t">公司信息</div>
+
+      <div class="fld">
+        <label>公司全称 <span class="req">*</span></label>
+        <input name="name" id="coName" required maxlength="255"
+               placeholder="例如：迪安诊断技术集团股份有限公司">
+        <div class="hint">填工商全称；简称在下一栏单独填，Mapping 里用简称显示更清爽</div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>简称</label>
+          <input name="short_name" id="fShort" maxlength="64" placeholder="例如：迪安诊断">
+        </div>
+        <div class="fld">
+          <label>行业</label>
+          {{ IS.select(industries.tree, 'industry', '', '— 选择行业 —', 'fIndustry') }}
+          <div class="hint">
+            取自「设置 → 行业字典」，需要新增分类去
+            <a href="{{ U }}/settings#industries">设置</a> 里维护
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>母公司</label>
+          <select name="parent_id" id="fParent">
+            <option value="">— 无 / 不确定 —</option>
+            {% for c in parents %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">用于 Mapping 的族谱层级</div>
+        </div>
+        <div class="fld">
+          <label>人员规模</label>
+          <input name="scale" id="fScale" maxlength="32" placeholder="例如：1000-4999人">
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="fld">
+          <label>营业收入</label>
+          <input name="revenue" id="fRevenue" maxlength="64" placeholder="例如：80-100亿">
+        </div>
+        <div class="fld">
+          <label>股票代码</label>
+          <input name="stock_code" id="fStock" maxlength="32" placeholder="例如：300244.SZ">
+        </div>
+      </div>
+
+      <div class="fld">
+        <label>官网</label>
+        <input name="website" id="fWeb" maxlength="255" placeholder="https://">
+      </div>
+
+      <div class="fld">
+        <label>备注 / 主营业务</label>
+        <textarea name="note" id="fNote" rows="3"
+                  placeholder="主营业务、合作历史、付款习惯、对接人风格…"></textarea>
+      </div>
+    </div>
+
+    <div class="acts">
+      <button type="submit" class="btn btn-primary btn-lg" id="subBtn">创建客户</button>
+      <a class="btn btn-lg" href="{{ U }}/clients">取消</a>
+      <span class="s12 t3" id="tip"></span>
+    </div>
+  </form>
+</div>
+
+<script>
+/* ---------------- AI 补全 ---------------- */
+var _ai = null;   // 暂存最近一次推断结果
+
+var FIELD_CN = {
+  short_name: '简称', industry: '行业', scale: '人员规模',
+  revenue: '营业收入', stock_code: '股票代码', website: '官网',
+  note: '备注/主营', founded_year: '成立年份', headquarters: '总部'
+};
+
+function aiEnrich(){
+  var name = (document.getElementById('coName').value || '').trim();
+  var err = document.getElementById('err');
+  if (!name) {
+    err.textContent = '先填公司全称，再点 AI 补全';
+    err.style.display = 'block';
+    document.getElementById('coName').focus();
+    return;
+  }
+  err.style.display = 'none';
+
+  var btn = document.getElementById('aiBtn');
+  btn.disabled = true;
+  btn.textContent = '推断中…';
+
+  fetch('{{ U }}/api/client-enrich', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({name: name})
+  }).then(function(r){ return r.json(); })
+    .then(function(d){
+      btn.disabled = false; btn.textContent = 'AI 补全信息';
+      if (!d.ok) {
+        err.textContent = d.error || '补全失败';
+        err.style.display = 'block';
+        return;
+      }
+      _ai = d.data;
+      renderPreview(_ai);
+    }).catch(function(ex){
+      btn.disabled = false; btn.textContent = 'AI 补全信息';
+      err.textContent = '网络异常：' + ex;
+      err.style.display = 'block';
+    });
+}
+
+function renderPreview(d){
+  var conf = d.confidence || 'unknown';
+  var confCn = {high:'可信度高', medium:'中等把握', low:'把握较低', unknown:'无法判断'}[conf] || conf;
+  document.getElementById('pvConf').textContent = confCn;
+  document.getElementById('pvNote').textContent =
+    (d.confidence_note || '') + (d.sources_hint ? '（依据：' + d.sources_hint + '）' : '');
+
+  // 置信度低时给明确警告：模型是回忆不是查询
+  var warn = document.getElementById('aiWarn');
+  if (conf === 'unknown' || conf === 'low') {
+    warn.textContent = '⚠ 大模型对这家公司把握不大。以下内容仅为推测，'
+      + '请勿直接采信，建议核对官网或工商信息后再填。';
+    warn.style.display = 'block';
+  } else if (conf === 'medium') {
+    warn.textContent = '以下信息为模型依据公开资料的推断，可能有出入，'
+      + '重点字段（营收、人数、股票代码）建议二次核对。';
+    warn.style.display = 'block';
+  } else {
+    warn.style.display = 'none';
+  }
+
+  // 逐字段渲染，可勾选
+  var rows = [];
+  ['short_name','industry','scale','revenue','stock_code','website',
+   'founded_year','headquarters','note'].forEach(function(k){
+    var src = (k === 'note') ? d.main_business : d[k];
+    if (k === 'headquarters') src = d.headquarters;
+    if (k === 'founded_year') src = d.founded_year;
+    if (!src) return;
+    var has = src && String(src).trim();
+    rows.push(
+      '<div class="pv-row">' +
+        '<span class="k">' + (FIELD_CN[k] || k) + '</span>' +
+        '<span class="v' + (has ? '' : ' empty') + '">' +
+          (has ? escapeHtml(String(src)) : '（模型未给出）') + '</span>' +
+        (has ? '<input type="checkbox" checked data-k="' + k +
+               '" data-v="' + escapeHtml(String(src)) + '">'
+             : '<span></span>') +
+      '</div>');
+  });
+
+  // 子公司单独列
+  var subs = d.subsidiaries || [];
+  if (subs.length) {
+    var names = subs.map(function(s){
+      return escapeHtml(s.name) + (s.exists ? ' <span class="ai-tag">库中已有</span>' : '');
+    }).join('、');
+    rows.push(
+      '<div class="pv-row">' +
+        '<span class="k">子公司</span>' +
+        '<span class="v">' + names + '</span>' +
+        '<span></span>' +
+      '</div>');
+  }
+
+  if (!rows.length) {
+    rows.push('<div class="pv-row"><span class="k">—</span>' +
+      '<span class="v empty">模型没有给出可用信息</span><span></span></div>');
+  }
+
+  document.getElementById('pvRows').innerHTML = rows.join('');
+  document.getElementById('pv').classList.add('on');
+}
+
+function applyPreview(){
+  var boxes = document.querySelectorAll('#pvRows input[type=checkbox]');
+  var map = {
+    short_name:'fShort', industry:'fIndustry', scale:'fScale',
+    revenue:'fRevenue', stock_code:'fStock', website:'fWeb', note:'fNote'
+  };
+  var n = 0;
+  boxes.forEach(function(b){
+    if (!b.checked) return;
+    var el = document.getElementById(map[b.dataset.k]);
+    if (!el) return;
+    var v = b.dataset.v;
+    // 行业是下拉，值不在选项里就不填，避免选不中
+    if (el.tagName === 'SELECT') {
+      var found = false;
+      for (var i=0;i<el.options.length;i++){
+        if (el.options[i].value === v) { el.selectedIndex = i; found = true; break; }
+      }
+      if (!found) return;
+    } else {
+      el.value = v;
+    }
+    n++;
+  });
+  closePreview();
+  var ok = document.getElementById('ok');
+  ok.textContent = '已填入 ' + n + ' 项，确认无误后点「创建客户」';
+  ok.style.display = 'block';
+}
+
+function closePreview(){
+  document.getElementById('pv').classList.remove('on');
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/* ---------------- 创建 ---------------- */
+function submitClient(e) {
+  e.preventDefault();
+  var btn = document.getElementById('subBtn');
+  var err = document.getElementById('err');
+  var ok = document.getElementById('ok');
+  var fd = new FormData(document.getElementById('clForm'));
+  var body = {};
+  fd.forEach(function (v, k) { body[k] = v; });
+
+  if (!body.name || !body.name.trim()) {
+    err.textContent = '公司全称不能为空';
+    err.style.display = 'block';
+    return false;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '创建中…';
+  err.style.display = 'none';
+  ok.style.display = 'none';
+
+  fetch('{{ U }}/api/create-client', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(function (r) {
+    return r.json().then(function (d) { return { status: r.status, d: d }; });
+  }).then(function (res) {
+    btn.disabled = false;
+    btn.textContent = '创建客户';
+    if (res.d.ok) {
+      ok.textContent = '创建成功，正在跳转…';
+      ok.style.display = 'block';
+      setTimeout(function () {
+        window.location.href = '{{ U }}/clients/' + res.d.company_id;
+      }, 600);
+    } else {
+      err.textContent = res.d.error || '创建失败';
+      err.style.display = 'block';
+      // 重名时给一个跳过去的入口，比让用户自己找强
+      if (res.status === 409 && res.d.company_id) {
+        err.innerHTML = res.d.error + ' —— <a href="{{ U }}/clients/' +
+          res.d.company_id + '">去看看</a>';
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }).catch(function (ex) {
+    btn.disabled = false;
+    btn.textContent = '创建客户';
+    err.textContent = '网络错误：' + ex;
+    err.style.display = 'block';
+  });
+  return false;
+}
+</script>
+{% endblock %}

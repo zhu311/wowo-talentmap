@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}项目 · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+<style>
+.toolbar{background:var(--card);border-bottom:1px solid var(--line);padding:16px 24px 12px}
+.filt{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end}
+.filt .grp{display:flex;flex-direction:column;gap:4px}
+.filt .grp .lbl{font-size:12px;color:var(--t3)}
+.filt .grp .opts{display:flex;gap:2px}
+.filt .grp .opts a{
+  font-size:12px;padding:3px 9px;border-radius:3px;color:var(--t2);
+  text-decoration:none;border:1px solid transparent;
+}
+.filt .grp .opts a:hover{background:var(--bg);text-decoration:none}
+.filt .grp .opts a.on{background:var(--t1);color:var(--on-solid)}
+.funnel{display:flex;gap:1px;align-items:center}
+.fn{
+  display:flex;flex-direction:column;align-items:center;min-width:38px;
+  padding:0 4px;
+}
+.fn .n{font-family:var(--mono);font-size:13px;font-weight:500;line-height:1.2}
+.fn .l{font-size:11px;color:var(--t3);line-height:1.2;white-space:nowrap}
+.fn.zero .n{color:var(--t3);font-weight:400}
+/* 漏斗分隔符：用 t3 而不是 line2。line2 是边框色，对标点符号来说太浅，
+   深色下几乎看不见——它不是装饰线条，是"从此阶段到下一阶段"的箭头，
+   看不清就看不出漏斗是串联的。 */
+.fn-sep{color:var(--t3);font-size:11px}
+.insight{
+  background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px;
+}
+.insight h3{font-size:13px;margin-bottom:12px;display:flex;align-items:center;gap:6px}
+.insight .li{
+  display:flex;justify-content:space-between;gap:12px;padding:6px 0;
+  font-size:13px;border-bottom:1px solid var(--line);
+}
+.insight .li:last-child{border-bottom:none}
+.insight .li .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.insight .li .nm a{color:var(--t1)}
+.insight .li .vv{color:var(--t3);font-size:12px;flex:none}
+.fresh{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--t2)}
+</style>
+{% endblock %}
+{% block body %}
+<div class="shell">
+
+  {# ============ 左：树状筛选 ============
+     与项目详情页共用 _filter_pane.html 里的同一个宏。 #}
+  {{ F.project(tree, f, g, U ~ '/projects', True) }}
+
+  {# ============ 右：列表 ============ #}
+  <div class="main-pane">
+<div class="toolbar">
+  <div class="filt">
+    <div class="grp">
+      <span class="lbl">阶段里有人</span>
+      <div class="opts">
+        <a href="{{ U }}/projects?{{ qs_base }}stage=any" class="{{ 'on' if not f.stage or f.stage=='any' }}">不限</a>
+        {% for s in stage_order %}
+        <a href="{{ U }}/projects?{{ qs_base }}stage={{ s }}" class="{{ 'on' if f.stage==s }}">{{ stage_labels[s] }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="grp" style="margin-left:auto">
+      <form method="get" action="{{ U }}/projects" style="display:flex;gap:8px">
+        <input type="text" name="keyword" value="{{ f.keyword or '' }}"
+               placeholder="项目名 / 编号 / 客户" style="min-width:220px;width:auto">
+        <button class="btn" type="submit">搜索</button>
+      </form>
+    </div>
+    {% if user.perms.edit %}
+    <div class="grp">
+      <a class="btn btn-primary btn-sm" href="{{ U }}/projects/new">+ 新建项目</a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="ph">
+    <h1>项目</h1>
+    <span class="sub">共 {{ lp.total }} 个 · 漏斗数字为累计口径（到过后段即计入前段）</span>
+  </div>
+
+  <div class="grid g2" style="margin-bottom:16px">
+    <div class="insight">
+      <h3>需要你管一下的项目</h3>
+      {% for a in lp.attention %}
+      <div class="li">
+        <span class="nm">
+          <a href="{{ U }}/projects/{{ a.id }}{{ ('?' ~ qs) if qs else '' }}">{{ a.name }}</a>
+          <span class="tag {{ 'tag-risk' if a.health=='empty' else 'tag-warn' }}" style="margin-left:6px">
+            {{ '零在跟' if a.health=='empty' else ('停滞 ' ~ a.n_stale ~ ' 人') }}
+          </span>
+        </span>
+        <span class="vv">{{ a.client_name or '未指定客户' }}</span>
+      </div>
+      {% else %}
+      <div class="s13 t3" style="padding:8px 0">所有进行中项目都有人在跟，没有需要催的。</div>
+      {% endfor %}
+    </div>
+
+    <div class="insight">
+      <h3>按客户的在跟分布</h3>
+      {% for name, n in lp.client_dist %}
+      <div class="li">
+        <span class="nm">{{ name }}</span>
+        <span class="vv mono">{{ n }} 个</span>
+      </div>
+      {% else %}
+      <div class="s13 t3" style="padding:8px 0">还没有进行中的项目。</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card card-b flush">
+    {% if lp.rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>项目</th>
+          <th>客户</th>
+          <th>优先级</th>
+          <th>漏斗（入项 / 推荐 / 面试 / Offer）</th>
+          <th class="num">打回</th>
+          <th>最后动作</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in lp.rows %}
+        <tr>
+          <td>
+            <div style="font-weight:500"><a href="{{ U }}/projects/{{ r.id }}{{ ('?' ~ qs) if qs else '' }}">{{ r.name }}</a></div>
+            <div class="s12 t3">{{ r.code }}
+              {% if r.location %} · {{ r.location }}{% endif %}
+              {% if r.function_name %} · {{ r.function_name }}{% endif %}
+              {% if r.status != 'open' %} · <span class="tag tag-gray">{{ r.status }}</span>{% endif %}
+            </div>
+          </td>
+          <td>{{ r.client_name or '—' }}</td>
+          <td>
+            <span class="tag {{ 'tag-risk' if r.priority=='A' else ('tag-warn' if r.priority=='B' else 'tag-gray') }}">
+              {{ r.priority or '—' }}
+            </span>
+          </td>
+          <td>
+            <div class="funnel">
+              {% set fns = [('入项', r.n_joined), ('推荐', r.n_cv_sent),
+                            ('面试', r.n_interview), ('Offer', r.n_offer)] %}
+              {% for label, n in fns %}
+                <div class="fn {{ 'zero' if not n }}">
+                  <span class="n">{{ n }}</span>
+                  <span class="l">{{ label }}</span>
+                </div>
+                {% if not loop.last %}<span class="fn-sep">›</span>{% endif %}
+              {% endfor %}
+            </div>
+          </td>
+          <td class="num">{{ r.n_rejected or '—' }}</td>
+          <td>
+            {% if r.last_action_at %}
+              {% set d = r.days_since_action %}
+              <span class="fresh">
+                <span class="dot {{ 'dot-ok' if d is not none and d <= 7 else ('dot-warn' if d is not none and d <= 30 else 'dot-risk') }}"></span>
+                {{ d }} 天前
+              </span>
+            {% else %}
+              <span class="s12 t3">还没有动作</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">
+      {% if any_filter %}
+      <strong>没有符合条件的项目</strong>
+      换个筛选条件，或清空后查看全部。
+      {% else %}
+      <strong>还没有项目</strong>
+      {% if user.perms.edit %}
+      <a href="{{ U }}/projects/new">新建第一个项目</a>，开始往里推人。
+      {% else %}
+      请联系管理员创建项目。
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if lp.total > lp.limit %}
+  <div style="display:flex;gap:8px;justify-content:center;padding:24px">
+    {% if page > 1 %}<a class="btn btn-sm" href="?{{ qs }}&page={{ page-1 }}">上一页</a>{% endif %}
+    <span class="btn btn-sm" style="cursor:default">第 {{ page }} / {{ (lp.total // lp.limit) + 1 }} 页</span>
+    {% if page * lp.limit < lp.total %}<a class="btn btn-sm" href="?{{ qs }}&page={{ page+1 }}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
+  </div>{# /main-pane #}
+</div>{# /shell #}
+{% endblock %}
+{% block script %}
+{{ T.js() }}
+{% endblock %}

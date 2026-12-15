@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · 人才地图{% endblock %}
+{% block body %}
+<div class="wrap" style="max-width:560px;padding-top:96px">
+  <div class="card">
+    <div class="card-b" style="text-align:center;padding:40px 32px">
+      <div class="mono" style="font-size:40px;font-weight:500;color:var(--t3);
+           line-height:1;margin-bottom:16px">{{ code }}</div>
+      <h1 style="font-size:16px;margin-bottom:8px">{{ message }}</h1>
+      <div style="margin-top:24px">
+        <a class="btn" href="{{ U }}/">回到总览</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

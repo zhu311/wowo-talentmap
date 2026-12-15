@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+{% block title %}设置 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.cfg{display:grid;grid-template-columns:180px 1fr;gap:14px 16px;align-items:start;
+     max-width:760px;padding:16px}
+.cfg .lbl{padding-top:7px}
+.cfg .lbl .n{font-size:13px;color:var(--t1)}
+.cfg .lbl .h{font-size:11.5px;color:var(--t3);margin-top:2px;line-height:1.5}
+.cfg .in{min-width:0}
+.cfg .in input{width:100%}
+.cfg .hint{font-size:12px;color:var(--t3);margin-top:5px;line-height:1.6}
+.cfg-full{grid-column:1 / -1}
+.cfg-acts{grid-column:1 / -1;display:flex;gap:8px;align-items:center;
+          padding-top:4px;border-top:1px solid var(--line);margin-top:6px;
+          padding-top:16px;flex-wrap:wrap}
+.cfg-msg{font-size:12.5px;line-height:1.6}
+.src{font-size:11px;padding:1px 6px;border-radius:3px;margin-left:6px;white-space:nowrap}
+.src-db{background:var(--info-bg);color:var(--info)}
+.src-env{background:var(--bg);color:var(--t3);border:1px solid var(--line)}
+.ok-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+</style>
+{% endblock %}
+{% block body %}
+<div class="wrap">
+  <div class="ph">
+    <h1>设置</h1>
+    <span class="sub">模型接入 · 角色权限 · 账号 · 审计</span>
+  </div>
+
+  {% if llm %}
+  <div class="card card-b flush" style="margin-bottom:16px">
+    <div class="card-h">
+      <h2>模型接入（Token）</h2>
+      <span class="s12 t3">
+        <span class="ok-dot" style="background:{{ 'var(--ok)' if llm.ready else 'var(--risk)' }}"></span>
+        {% if llm.ready %}已配置，可使用 AI 功能{% else %}未配置，AI 功能不可用{% endif %}
+      </span>
+    </div>
+
+    <div class="cfg">
+      <div class="lbl"><div class="n">Base URL</div>
+        <div class="h">网关地址</div></div>
+      <div class="in">
+        <input type="text" id="cfgBase" value="{{ llm.base }}"
+               placeholder="https://api.example.com/v1" spellcheck="false">
+        <div class="hint">
+          末尾不用写 <code>/chat/completions</code>，系统会自己拼。
+          {% if 'TM_LLM_BASE_URL' in llm.from_db %}
+          <span class="src src-db">来自设置页</span>
+          {% elif llm.env_has_base %}
+          <span class="src src-env">来自服务器配置文件</span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="lbl"><div class="n">API Key</div>
+        <div class="h">访问凭据</div></div>
+      <div class="in">
+        <input type="password" id="cfgKey" autocomplete="new-password"
+               placeholder="{{ llm.key_hint if llm.key_set else '尚未配置，请填入' }}">
+        <div class="hint">
+          {% if llm.key_set %}
+          已配置：<b class="mono">{{ llm.key_hint }}</b>。
+          <b>留空表示不修改</b>，要换才整串重填。
+          {% if 'TM_LLM_API_KEY' in llm.from_db %}
+          <span class="src src-db">来自设置页</span>
+          {% elif llm.env_has_key %}
+          <span class="src src-env">来自服务器配置文件</span>
+          {% endif %}
+          {% else %}
+          还没有配置。填进去保存即可，不需要登录服务器改文件。
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="lbl"><div class="n">模型 · 简单任务</div>
+        <div class="h">简历解析等</div></div>
+      <div class="in">
+        <input type="text" id="cfgModel" value="{{ llm.model }}"
+               placeholder="deepseek-v4.1-flash" spellcheck="false">
+        <div class="hint">留空则用系统默认值。</div>
+      </div>
+
+      <div class="lbl"><div class="n">模型 · 复杂任务</div>
+        <div class="h">匹配理由生成等</div></div>
+      <div class="in">
+        <input type="text" id="cfgModelCx" value="{{ llm.model_complex }}"
+               placeholder="glm-5.2" spellcheck="false">
+        <div class="hint">留空则回退到上面那个模型。</div>
+      </div>
+
+      <div class="cfg-acts">
+        <button class="btn btn-primary" id="cfgSave" type="button">保存</button>
+        <button class="btn" id="cfgTest" type="button">测试连接</button>
+        <span class="cfg-msg" id="cfgMsg"></span>
+      </div>
+
+      {% if llm.from_db %}
+      <div class="cfg-full hint" style="margin-top:0">
+        当前生效值里，有一部分是设置页写入的（覆盖服务器配置文件的同名项）。
+        想回退到配置文件：把对应输入框清空后保存即可。
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card card-b flush" style="margin-bottom:16px">
+    <div class="card-h"><h2>角色与权限</h2>
+      <span class="s12 t3">数据范围决定能看到多少人的数据</span></div>
+    <table>
+      <thead>
+        <tr>
+          <th>角色</th><th>数据范围</th>
+          <th>编辑</th><th>联系方式</th><th>薪资</th>
+          <th>导出</th><th>审导出</th><th>审计日志</th><th>管用户</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in roles %}
+        <tr>
+          <td><div style="font-weight:500">{{ r.name }}</div>
+            <div class="s12 t3">{{ r.code }}</div></td>
+          <td><span class="tag tag-gray">{{ r.data_scope }}</span></td>
+          {% for col in ['can_edit','can_view_contact','can_view_salary',
+                         'can_export','can_approve_export','can_view_audit',
+                         'can_manage_users'] %}
+            <td>{% if r[col] %}<span class="tag tag-ok">是</span>
+                {% else %}<span class="t3">—</span>{% endif %}</td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card card-b flush">
+    <div class="card-h"><h2>账号</h2>
+      {% if user.perms.manage_users %}
+      <a class="s12" href="{{ U }}/audit">查看审计日志 →</a>
+      {% endif %}</div>
+    <table>
+      <thead>
+        <tr><th>账号</th><th>姓名</th><th>角色</th><th>团队</th>
+          <th>状态</th><th>最近登录</th></tr>
+      </thead>
+      <tbody>
+      {% for u in users %}
+        <tr>
+          <td class="mono">{{ u.username }}</td>
+          <td>{{ u.display_name or '—' }}</td>
+          <td>{{ u.role_name or '—' }}</td>
+          <td class="s13 t2">{{ u.team_name or '—' }}</td>
+          <td>{% if u.is_active %}<span class="tag tag-ok">启用</span>
+              {% else %}<span class="tag tag-gray">停用</span>{% endif %}</td>
+          <td class="s12 t2 mono">
+            {{ u.last_login_at.strftime('%Y-%m-%d %H:%M') if u.last_login_at else '从未' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card card-b" style="margin-top:16px">
+    <div class="card-h"><h2>字典管理</h2>
+      <span class="s12 t3">行业 · 岗位 · 专业 · 学历 · 规模 · 渠道 · 求职状态</span></div>
+    <div style="padding:16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px;font-size:13px;color:var(--t2);line-height:1.8">
+        所有下拉选项的取值都来自字典，集中在一个界面维护：
+        增删改、启停用、排序。被业务数据引用的条目不允许删除，只能停用，
+        保证历史数据不会变成孤儿值。
+      </div>
+      <a class="btn btn-primary" href="{{ U }}/dicts">打开字典管理 →</a>
+    </div>
+  </div>
+
+  <div class="card card-b" style="margin-top:16px">
+    <h2 style="margin-bottom:12px">系统信息</h2>
+    <div class="kv"><span class="k">版本</span><span class="v">v2 · 扁平主表 + 溯源侧挂</span></div>
+    <div class="kv"><span class="k">阶段模型</span><span class="v">6 段漏斗（入项→推荐→面试→Offer→入职→分成）</span></div>
+    <div class="kv"><span class="k">留痕策略</span>
+      <span class="v">数据库触发器强制：改阶段必须写 stage_logs，否则回滚</span></div>
+    <div class="kv"><span class="k">审计</span>
+      <span class="v">audit_logs 只增不改，删除会被触发器拒绝</span></div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block script %}
+<script>
+(function(){
+  var save = document.getElementById('cfgSave');
+  var test = document.getElementById('cfgTest');
+  if (!save) return;
+  var msg = document.getElementById('cfgMsg');
+
+  function say(text, kind){
+    var color = kind === 'ok' ? 'var(--ok)' : (kind === 'err' ? 'var(--risk)' : 'var(--t2)');
+    msg.innerHTML = '<span style="color:' + color + '">' + text + '</span>';
+  }
+  function body(){
+    var b = new URLSearchParams();
+    b.set('base_url', document.getElementById('cfgBase').value.trim());
+    b.set('api_key', document.getElementById('cfgKey').value.trim());
+    b.set('model', document.getElementById('cfgModel').value.trim());
+    b.set('model_complex', document.getElementById('cfgModelCx').value.trim());
+    return b;
+  }
+  function post(url, b){
+    return fetch('{{ U }}' + url, {
+      method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body: b.toString()
+    }).then(function(r){ return r.json(); });
+  }
+
+  save.addEventListener('click', function(){
+    save.disabled = true; test.disabled = true;
+    say('正在保存…');
+    post('/api/llm-config', body()).then(function(d){
+      save.disabled = false; test.disabled = false;
+      if (d.ok){
+        // 保存后整页刷新：配置来源标记、Key 掩码、就绪状态都要重算，
+        // 前端自己拼这些容易和服务端算的不一致。
+        say('已保存，正在刷新…', 'ok');
+        setTimeout(function(){ location.reload(); }, 400);
+      } else {
+        say(d.error || '保存失败', 'err');
+      }
+    }).catch(function(e){
+      save.disabled = false; test.disabled = false;
+      say('网络错误：' + e.message, 'err');
+    });
+  });
+
+  test.addEventListener('click', function(){
+    save.disabled = true; test.disabled = true;
+    say('正在用已保存的配置请求模型，通常 2-10 秒…');
+    post('/api/llm-test', new URLSearchParams()).then(function(d){
+      save.disabled = false; test.disabled = false;
+      if (d.ok){
+        say('✓ 连接正常 · ' + d.channel + ' · ' + d.model + ' · ' + d.ms + 'ms'
+            + (d.reply ? ' · 返回「' + d.reply + '」' : ''), 'ok');
+      } else {
+        say('✗ ' + (d.error || '连接失败'), 'err');
+      }
+    }).catch(function(e){
+      save.disabled = false; test.disabled = false;
+      say('网络错误：' + e.message, 'err');
+    });
+  });
+})();
+</script>
+{% endblock %}

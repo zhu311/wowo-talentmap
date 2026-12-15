@@ -1,0 +1,46 @@
+{# 行业下拉：任意层级的 optgroup 树。
+   用法：{% import "_industry_select.html" as IS %}
+        {{ IS.select(industries.tree, name='industry', current=pr.industry) }}
+
+   为什么要单独抽成宏：
+   项目编辑、客户新建、客户详情三处各写了一遍，都是「大类 optgroup + 一层子项」。
+   问题有两个：
+     1. 只遍历一层 children，三级及更深的条目在下拉里根本出不来；
+     2. 模板里写 {% if s.is_active %}，但后端 _dict_tree 没返回这个字段，
+        Jinja 里 undefined 恒为假 —— 结果连二级都被全部过滤掉，
+        表现出来就是「行业字典只有大类」。
+   抽成一处后，层级和过滤逻辑只有一份，不会再各改各的。
+
+   缩进用全角空格逐级叠加：原生 <option> 不支持 CSS 缩进，
+   靠字符缩进是唯一跨浏览器稳定的做法。
+#}
+
+{% macro opts(nodes, current, depth) %}
+  {% for n in nodes %}
+    {# 停用项不出现：新建时不该能选到已停用的分类。
+       后端 only_active=True 时已过滤，这里再兜一层，
+       因为字典页可能传 only_active=False 的树进来。 #}
+    {% if n.is_active is not defined or n.is_active %}
+<option value="{{ n.name }}" {{ 'selected' if current == n.name }}>{{ ('　' * (depth - 1)) }}{{ n.name }}</option>
+    {% endif %}
+    {% if n.children %}
+      {{ opts(n.children, current, depth + 1) }}
+    {% endif %}
+  {% endfor %}
+{% endmacro %}
+
+
+{% macro select(tree, name, current, empty_label, elem_id) %}
+<select name="{{ name }}"{% if elem_id %} id="{{ elem_id }}"{% endif %}>
+  <option value="">{{ empty_label or '— 不指定 —' }}</option>
+  {% for r in tree %}
+  {# 大类自己也可选：很多客户只知道自己属于哪个行业大类，分不清细分 #}
+  <optgroup label="{{ r.name }}">
+    {% if r.is_active is not defined or r.is_active %}
+    <option value="{{ r.name }}" {{ 'selected' if current == r.name }}>{{ r.name }}（大类）</option>
+    {% endif %}
+    {{ opts(r.children, current, 2) }}
+  </optgroup>
+  {% endfor %}
+</select>
+{% endmacro %}

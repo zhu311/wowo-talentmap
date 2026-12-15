@@ -1,0 +1,299 @@
+{# 三个业务列表的左筛选栏，抽成宏：列表页和详情页共用同一份。
+
+   为什么必须共用而不是各写一遍：
+   用户要求「点进详情页后左边筛选不动」。如果详情页自己写一份筛选栏，
+   两份代码一定会慢慢漂移——列表页加了新的筛选维度，详情页就漏了；
+   计数口径改了一处忘了另一处，两个页面同一个维度显示不同的数字。
+   共用一份宏，"不动"就是结构上保证的，不靠人记得同步。
+
+   参数说明（三个宏一致）：
+     tree   —— 服务端算好的分组计数
+     f      —— 当前筛选条件（dict）
+     qs     —— 当前查询串，用于「清空全部筛选」
+     base   —— 该模块的 URL 前缀，如 /talent
+     show_clear —— 是否显示「清空全部筛选」
+
+   节点链接一律指向列表页（带筛选参数），而不是详情页：
+   在详情页点筛选，应该回到「按这个条件筛过的列表」，
+   而不是在详情页上再叠一层筛选——后者没有意义，详情页只有一个实体。
+#}
+
+{% import "_tree.html" as T %}
+
+
+{# 详情页顶部的「返回上一级」。
+
+   为什么不用 history.back()：
+   用户可能是从收藏夹、搜索结果或别人发来的链接直接进详情页的，
+   这时 history 里根本没有列表页，back() 会退出站点或什么都不做。
+   明确指向上级列表页，并带上进来时的筛选参数，
+   才是「从哪个筛选结果进来的，就回到那个结果」。
+   浏览器后退键仍然可用，那是另一件事，两者不冲突。 #}
+{% macro back(href, label) %}
+<div class="backbar">
+  <a href="{{ href }}">← 返回{{ label }}</a>
+</div>
+{% endmacro %}
+
+
+{# 返回条的样式。只在这三个详情页需要，所以跟 back() 放一起，
+   页面用 {% import %} 引入后显式调用 F.css() 即可。 #}
+{% macro css() %}
+<style>
+.backbar{
+  height:34px;display:flex;align-items:center;gap:8px;padding:0 24px;
+  background:var(--card);border-bottom:1px solid var(--line);
+  font-size:12.5px;position:sticky;top:52px;z-index:20;flex:none;
+}
+.backbar a{color:var(--t2);text-decoration:none}
+.backbar a:hover{color:var(--t1);text-decoration:none}
+</style>
+{% endmacro %}
+
+
+{# ---------------- 人才 ---------------- #}
+{% macro talent(tree, f, base, show_clear) %}
+{% set cur_industry = f.industry %}
+{% set cur_city = f.city %}
+{% set cur_edu = f.education %}
+{% set cur_status = f.status %}
+{# 年限/薪资在 f 里是 years / salary 两个二元组，不是 y_min/s_min 平铺键。
+   原来照抄列表页写 f.y_min，那个键根本不存在，
+   结果是「只按薪资筛过」的页面显示不出"清空筛选"入口。 #}
+{% set any_filter = (f.keyword or f.city or f.company or f.title or f.industry
+                     or f.function or f.education or f.status or f.tag
+                     or f.contacted or f.owner or f.locked
+                     or f.years or f.salary) %}
+
+<aside class="tree-pane">
+  <div class="tree-search">
+    <input type="search" placeholder="过滤树节点…" oninput="treeFilter(this.value)">
+  </div>
+
+  {{ T.actions() }}
+
+  {{ T.node(base, '全部人才', tree.n_total, not any_filter, 1) }}
+
+  {# ---- 行业 → 公司 两级树 ---- #}
+  {% set co_by_ind = {} %}
+  {% for co in tree.companies %}
+    {% set _ = co_by_ind.setdefault(co.industry or '未分类', []).append(co) %}
+  {% endfor %}
+
+  {% set ind_body %}
+    {% for ind in tree.industries %}
+      {% set label = ind.label or '未分类' %}
+      <a class="tn {{ 'on' if cur_industry == ind.label }}"
+         href="{{ base }}?industry={{ label|urlencode }}" title="{{ label }}">
+        <span class="tn-l">{{ label }}</span>
+        <span class="tn-c">{{ ind.n }}</span>
+      </a>
+      {% for co in co_by_ind.get(label, []) %}
+        <a class="tn lv2 {{ 'on' if f.company == co.name }}"
+           href="{{ base }}?company={{ co.name|urlencode }}" title="{{ co.name }}">
+          <span class="tn-l">{{ co.short_name or co.name }}</span>
+          <span class="tn-c">{{ co.n }}</span>
+        </a>
+      {% endfor %}
+    {% else %}
+      <div class="tree-empty">暂无公司数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('行业 / 公司', ind_body, 'ind',
+             n=(tree.industries|length) + (tree.companies|length),
+             cur=(f.company or cur_industry)) }}
+
+  {# ---- 地区 ---- #}
+  {% set city_body %}
+    {% for c in tree.cities %}
+      <a class="tn {{ 'on' if cur_city == c.label }}"
+         href="{{ base }}?city={{ c.label|urlencode }}">
+        <span class="tn-l">{{ c.label }}</span>
+        <span class="tn-c">{{ c.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无地区数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('地区', city_body, 'city', n=tree.cities|length, cur=cur_city) }}
+
+  {# ---- 学历 ---- #}
+  {% set edu_body %}
+    {% for e in tree.edus %}
+      <a class="tn {{ 'on' if cur_edu == e.label }}"
+         href="{{ base }}?education={{ e.label|urlencode }}">
+        <span class="tn-l">{{ e.label }}</span>
+        <span class="tn-c">{{ e.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无学历数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('学历', edu_body, 'edu', n=tree.edus|length, cur=cur_edu) }}
+
+  {# ---- 求职状态 ---- #}
+  {% set st_body %}
+    {% for s in tree.statuses %}
+      <a class="tn {{ 'on' if cur_status == s.label }}"
+         href="{{ base }}?status={{ s.label|urlencode }}">
+        <span class="tn-l">{{ s.label }}</span>
+        <span class="tn-c">{{ s.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无状态数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('求职状态', st_body, 'st', n=tree.statuses|length, cur=cur_status) }}
+
+  {% if show_clear %}{{ T.clear(base, any_filter) }}{% endif %}
+</aside>
+{% endmacro %}
+
+
+{# ---------------- 项目 ---------------- #}
+{% macro project(tree, f, g, base, show_clear) %}
+{% set any_filter = (f.keyword or f.status or f.priority or f.industry
+                     or f.city or f.owner or f.stage or f.needs_attention) %}
+{% set st_map = {'open':'进行中','paused':'暂停','filled':'已填满','closed':'关闭'} %}
+
+<aside class="tree-pane">
+  <div class="tree-search">
+    <input type="search" placeholder="过滤树节点…" oninput="treeFilter(this.value)">
+  </div>
+
+  {{ T.actions() }}
+
+  {{ T.node(base, '全部项目', tree.n_total, not any_filter, 1) }}
+
+  {# ---- 状态 ---- #}
+  {% set st_body %}
+    {% for s in tree.statuses %}
+      <a class="tn {{ 'on' if f.status == s.label }}" href="{{ base }}?status={{ s.label }}">
+        <span class="tn-l">{{ st_map.get(s.label, s.label) }}</span>
+        <span class="tn-c">{{ s.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无项目</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('状态', st_body, 'pst', n=tree.statuses|length,
+             cur=st_map.get(f.status, f.status)) }}
+
+  {# ---- 优先级 ---- #}
+  {% set pr_body %}
+    {% for p in tree.priorities %}
+      <a class="tn {{ 'on' if f.priority == p.label }}" href="{{ base }}?priority={{ p.label }}">
+        <span class="tn-l">{{ p.label }} 级</span>
+        <span class="tn-c">{{ p.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无数据</div>
+    {% endfor %}
+    <a class="tn {{ 'on' if f.needs_attention }}" href="{{ base }}?needs_attention=1">
+      <span class="tn-l">⚠ 需要管一下的</span>
+    </a>
+  {% endset %}
+  {{ T.group('优先级 / 关注', pr_body, 'ppr', n=(tree.priorities|length) + 1,
+             cur=(f.priority ~ ' 级' if f.priority else ('需要管一下' if f.needs_attention else None))) }}
+
+  {# ---- 客户 ---- #}
+  {% set cl_body %}
+    {% for c in tree.clients %}
+      <a class="tn lv2 {{ 'on' if g.client == c.id|string }}"
+         href="{{ base }}?client={{ c.id }}" title="{{ c.name }}">
+        <span class="tn-l">{{ c.short_name or c.name }}</span>
+        <span class="tn-c">{{ c.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无客户项目</div>
+    {% endfor %}
+  {% endset %}
+  {% set ns = namespace(cur_client=None) %}
+  {% for c in tree.clients %}
+    {% if g.client == c.id|string %}{% set ns.cur_client = c.short_name or c.name %}{% endif %}
+  {% endfor %}
+  {{ T.group('客户', cl_body, 'pcl', n=tree.clients|length, cur=ns.cur_client or g.client) }}
+
+  {# ---- 行业 ---- #}
+  {% set pi_body %}
+    {% for i in tree.industries %}
+      <a class="tn {{ 'on' if f.industry == i.label }}"
+         href="{{ base }}?industry={{ i.label|urlencode }}">
+        <span class="tn-l">{{ i.label }}</span>
+        <span class="tn-c">{{ i.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无行业数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('行业', pi_body, 'pin', n=tree.industries|length, cur=f.industry) }}
+
+  {% if show_clear %}{{ T.clear(base, any_filter) }}{% endif %}
+</aside>
+{% endmacro %}
+
+
+{# ---------------- 客户 ---------------- #}
+{% macro client(tree, f, keyword, base, show_clear) %}
+{% set any_filter = (keyword or f.industry or f.active) %}
+
+<aside class="tree-pane">
+  <div class="tree-search">
+    <input type="search" placeholder="过滤树节点…" oninput="treeFilter(this.value)">
+  </div>
+
+  {{ T.actions() }}
+
+  {{ T.node(base, '全部客户', tree.n_total, not any_filter, 1) }}
+
+  {# ---- 合作状态 ---- #}
+  {% set ac_body %}
+    <a class="tn {{ 'on' if f.active == '1' }}" href="{{ base }}?active=1">
+      <span class="tn-l">有进行中项目</span>
+      <span class="tn-c">{{ tree.n_active }}</span>
+    </a>
+    <a class="tn {{ 'on' if f.active == '0' }}" href="{{ base }}?active=0">
+      <span class="tn-l">无进行中项目</span>
+    </a>
+  {% endset %}
+  {{ T.group('合作状态', ac_body, 'cac', n=2,
+             cur=('有进行中项目' if f.active == '1' else ('无进行中项目' if f.active == '0' else None))) }}
+
+  {# ---- 行业 ---- #}
+  {% set ci_body %}
+    {% for i in tree.industries %}
+      <a class="tn {{ 'on' if f.industry == i.label }}"
+         href="{{ base }}?industry={{ i.label|urlencode }}">
+        <span class="tn-l">{{ i.label }}</span>
+        <span class="tn-c">{{ i.n }}</span>
+      </a>
+    {% else %}
+      <div class="tree-empty">暂无行业数据</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('行业', ci_body, 'cin', n=tree.industries|length, cur=f.industry) }}
+
+  {# ---- 公司族谱 ---- #}
+  {% set fam_body %}
+    {% for r in tree.roots %}
+      <a class="tn {{ 'on' if keyword == r.name }}"
+         href="{{ base }}?keyword={{ r.name|urlencode }}" title="{{ r.name }}">
+        <span class="tn-l">{{ r.short_name or r.name }}</span>
+        {% if r.n_prj %}<span class="tn-c">{{ r.n_prj }}</span>{% endif %}
+      </a>
+      {% for s in tree.sub_map.get(r.id, []) %}
+        <a class="tn lv2 {{ 'on' if keyword == s.name }}"
+           href="{{ base }}?keyword={{ s.name|urlencode }}" title="{{ s.name }}">
+          <span class="tn-l">{{ s.short_name or s.name }}</span>
+          {% if s.n_prj %}<span class="tn-c">{{ s.n_prj }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    {% else %}
+      <div class="tree-empty">暂无公司</div>
+    {% endfor %}
+  {% endset %}
+  {{ T.group('公司族谱', fam_body, 'cfam', n=tree.roots|length, cur=keyword) }}
+
+  {% if show_clear %}{{ T.clear(base, any_filter) }}{% endif %}
+</aside>
+{% endmacro %}

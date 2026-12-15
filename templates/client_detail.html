@@ -1,0 +1,1005 @@
+{% extends "base.html" %}
+{% import "_industry_select.html" as IS %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}{{ co.short_name or co.name }} · 客户 · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+{{ F.css() }}
+<style>
+/* 左宽（档案/行业/组织架构）/ 右窄（业务面） */
+.cd{
+  display:grid;
+  grid-template-columns:minmax(460px,1fr) minmax(320px,400px);
+  gap:0;
+  /* 顶栏 52 + 返回条 34。不减返回条的话页面底部会被裁掉一截，
+     因为 .cd 是 overflow:hidden，超出的部分直接看不见，也滚不到。 */
+  height:calc(100vh - 86px);overflow:hidden;
+}
+.cd-col{overflow-y:auto;border-right:1px solid var(--line);background:var(--card)}
+.cd-col:last-child{border-right:none;border-left:1px solid var(--line);background:var(--bg)}
+.cd-col-b{padding:0 20px 24px}
+@media(max-width:1080px){
+  .cd{grid-template-columns:1fr;height:auto;overflow:visible}
+  .cd-col{overflow:visible;border-right:none;border-bottom:1px solid var(--line)}
+}
+
+/* 顶部档案头 */
+.cd-head{
+  padding:20px;border-bottom:1px solid var(--line);position:sticky;top:0;
+  background:var(--card);z-index:10;
+}
+.cd-name{font-size:20px;font-weight:500;line-height:1.3}
+.cd-sub{font-size:13px;color:var(--t2);margin-top:4px}
+.cd-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+
+/* 章节 */
+.cd-sec{padding:18px 20px 0}
+.cd-sec-h{
+  font-size:12px;font-weight:500;color:var(--t3);letter-spacing:.5px;
+  text-transform:uppercase;margin-bottom:10px;
+  display:flex;align-items:center;gap:8px;
+}
+.cd-sec-h .n{
+  font-family:var(--mono);font-size:11px;color:var(--t3);
+  background:var(--bg);border:1px solid var(--line);border-radius:3px;
+  padding:1px 5px;text-transform:none;letter-spacing:0;
+}
+
+/* 基本情况：三列网格 */
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 20px}
+@media(max-width:1200px){.facts{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:700px){.facts{grid-template-columns:1fr}}
+.fact{min-width:0}
+.fact .k{font-size:12px;color:var(--t3);margin-bottom:3px}
+.fact .v{font-size:13px;color:var(--t1);line-height:1.5;word-break:break-word}
+.fact .v.mono{font-family:var(--mono)}
+.fact.wide{grid-column:1/-1}
+
+/* 行业定位：色块 + 说明 */
+.pos{
+  background:var(--bg);border:1px solid var(--line);border-radius:6px;
+  padding:14px 16px;line-height:1.75;font-size:13px;
+}
+.pos .lead{color:var(--t3);font-size:12px;margin-bottom:6px}
+.pos b{font-weight:500}
+.pos .hl{color:var(--t1);border-bottom:2px solid var(--line2);padding-bottom:1px}
+
+/* 组织架构树 */
+.org{font-size:13px}
+.org ul{list-style:none;margin:0;padding-left:20px;border-left:1px dashed var(--line2)}
+.org>ul{padding-left:0;border-left:none}
+.org li{position:relative;padding:3px 0}
+.org ul li::before{
+  content:'';position:absolute;left:-20px;top:16px;width:14px;
+  border-top:1px dashed var(--line2);
+}
+.org .ou{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 8px;
+  border-radius:4px;line-height:1.5;
+}
+.org .ou:hover{background:var(--bg)}
+.org .ou.unc{color:var(--t2)}
+.org .ou .ft{
+  font-size:11px;color:var(--t3);background:var(--bg);
+  border:1px solid var(--line);border-radius:3px;padding:0 5px;
+}
+.org .q{color:var(--warn);font-size:11px;cursor:help}
+.org-n{font-size:12px;color:var(--t3);font-weight:400;letter-spacing:0}
+
+/* 右栏卡片 */
+.side-sec{padding:16px 16px 0}
+.side-t{
+  font-size:12px;color:var(--t3);letter-spacing:.4px;margin-bottom:8px;
+  display:flex;justify-content:space-between;align-items:baseline;
+}
+.side-t a{font-size:12px;color:var(--info);text-decoration:none}
+.mini{
+  background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:10px 12px;margin-bottom:8px;
+}
+.mini .h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.mini .h>div:first-child{min-width:0;flex:1}
+.mini .t{font-size:13px;font-weight:500;line-height:1.4}
+.mini .m{font-size:12px;color:var(--t3);margin-top:3px}
+.mini .row{display:flex;gap:14px;margin-top:6px;font-size:12px;color:var(--t2)}
+.mini .row b{font-family:var(--mono);font-weight:500;color:var(--t1)}
+
+/* 分布条形 */
+.dist{margin-top:6px}
+.dist .d{display:flex;align-items:center;gap:8px;font-size:12px;padding:2px 0}
+.dist .d .lb{flex:none;width:96px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dist .d .bar{flex:1;height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+.dist .d .bar i{display:block;height:100%;background:var(--t1);border-radius:3px}
+.dist .d .n{flex:none;width:22px;text-align:right;font-family:var(--mono);color:var(--t2)}
+
+/* 联系人 */
+.ct{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.ct:last-child{border-bottom:none}
+.ct .nm{font-size:13px;font-weight:500}
+.ct .ti{font-size:12px;color:var(--t3);margin-top:2px}
+.ct .ph{font-size:12px;color:var(--t2);font-family:var(--mono);text-align:right;user-select:all}
+
+.empty-sm{padding:14px 0;font-size:12.5px;color:var(--t3);line-height:1.7}
+
+/* 缺信息提示：档案不全时引导补全 */
+.gap-bar{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:5px;
+  margin:0 20px 4px;font-size:12.5px;color:var(--warn);line-height:1.6;
+}
+.gap-bar .g{flex:1}
+.gap-bar button{flex:none}
+.ai-note{
+  font-size:11px;background:var(--info-bg);color:var(--info);
+  border-radius:3px;padding:1px 5px;
+}
+/* 子公司卡片：比列表版信息更全 */
+.sub-card{
+  background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:12px 14px;display:block;text-decoration:none;color:inherit;
+  transition:border-color .12s;
+}
+.sub-card:hover{border-color:var(--line2)}
+.sub-card .n{font-size:13.5px;font-weight:500;line-height:1.4}
+.sub-card .m{font-size:12px;color:var(--t3);margin-top:3px;line-height:1.6}
+.sub-card .st{
+  display:flex;gap:12px;margin-top:8px;font-size:12px;color:var(--t2);
+  flex-wrap:wrap;
+}
+.sub-card .st b{font-family:var(--mono);font-weight:500;color:var(--t1)}
+</style>
+{% endblock %}
+
+{% block body %}
+{# 外层 shell：左筛选栏 + 右客户 360，与客户列表页同一套骨架。
+   点左栏任一节点 → 回到筛过的客户列表；想换客户不用先退回列表再点进来。 #}
+<div class="shell">
+
+  {{ F.client(tree, f, keyword, U ~ '/clients', False) }}
+
+  <div class="main-pane">
+    {{ F.back(U ~ '/clients' ~ ('?' ~ back_qs if back_qs else ''), '客户列表') }}
+
+<div class="cd">
+
+  {# ==================== 左：客户档案 ==================== #}
+  <div class="cd-col">
+
+    <div class="cd-head">
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+        <div class="cd-name">{{ co.name }}</div>
+        {% if co.short_name %}<span class="tag tag-gray">{{ co.short_name }}</span>{% endif %}
+      </div>
+      <div class="cd-sub">
+        {{ co.industry or '行业未标注' }}
+        {% if co.scale %} · {{ co.scale }}{% endif %}
+        {% if co.city %} · {{ co.city }}{% endif %}
+      </div>
+      <div class="cd-tags">
+        {% if co.stock_code %}
+        <span class="tag tag-info mono">{{ co.stock_code }}</span>
+        {% endif %}
+        {% set n_open = projects | selectattr('status','equalto','open') | list | length %}
+        {% if n_open %}<span class="tag tag-ok">{{ n_open }} 个在招岗位</span>{% endif %}
+        {% if n_talent %}<span class="tag tag-gray">人才库 {{ n_talent }} 人</span>{% endif %}
+        {% if co.parent_name %}
+        <a class="tag tag-line" style="text-decoration:none"
+           href="{{ U }}/clients/{{ co.parent_id }}">母公司 {{ co.parent_name }}</a>
+        {% endif %}
+        {% if user.perms.export %}
+        <a class="tag tag-gray" style="text-decoration:none"
+           href="{{ U }}/export/client/{{ co.id }}.pdf"
+           title="生成带来源脚注的客户报告">↓ 导出报告</a>
+        {% endif %}
+        {% if user.perms.edit %}
+        <button type="button" class="tag tag-line"
+                style="cursor:pointer;font-family:inherit;background:var(--card)"
+                onclick="aiEnrich()" id="aiBtn">AI 补全档案</button>
+        <button type="button" class="tag tag-line"
+                style="cursor:pointer;font-family:inherit;background:var(--card)"
+                onclick="editOpen()">编辑</button>
+        {% endif %}
+      </div>
+    </div>
+
+    {# 档案缺项提示：只列真正缺的，不啰嗦 #}
+    {% set missing = [] %}
+    {% if not co.industry %}{% set _ = missing.append('行业') %}{% endif %}
+    {% if not co.scale %}{% set _ = missing.append('人员规模') %}{% endif %}
+    {% if not co.revenue %}{% set _ = missing.append('营收') %}{% endif %}
+    {% if not co.website %}{% set _ = missing.append('官网') %}{% endif %}
+    {% if not co.note %}{% set _ = missing.append('主营说明') %}{% endif %}
+    {% if missing and user.perms.edit %}
+    <div class="gap-bar" id="gapBar">
+      <span class="g">
+        档案还缺 {{ missing|join('、') }}。
+        可以点「AI 补全档案」让大模型推断，推断结果会先给你确认再保存。
+      </span>
+      <button type="button" class="btn btn-sm" onclick="aiEnrich()">立即补全</button>
+    </div>
+    {% endif %}
+
+    {# ---------- 一、基本情况 ---------- #}
+    <div class="cd-sec">
+      <div class="cd-sec-h">基本情况</div>
+      <div class="facts">
+        <div class="fact">
+          <div class="k">公司全称</div>
+          <div class="v">{{ co.name }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">简称</div>
+          <div class="v">{{ co.short_name or '—' }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">股票代码</div>
+          <div class="v mono">{{ co.stock_code or '—' }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">行业</div>
+          <div class="v">{{ co.industry or '—' }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">人员规模</div>
+          <div class="v">{{ co.scale or '—' }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">营收规模</div>
+          <div class="v">{{ co.revenue or '—' }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">母公司</div>
+          <div class="v">
+            {% if co.parent_name %}
+              <a href="{{ U }}/clients/{{ co.parent_id }}">{{ co.parent_name }}</a>
+            {% else %}—{% endif %}
+          </div>
+        </div>
+        <div class="fact">
+          <div class="k">子公司</div>
+          <div class="v">
+            {% if subs %}{{ subs|length }} 家{% else %}—{% endif %}
+          </div>
+        </div>
+        <div class="fact">
+          <div class="k">官网</div>
+          <div class="v">
+            {% if co.website %}
+              <a href="{{ co.website }}" target="_blank" rel="noopener noreferrer">
+                {{ co.website | replace('https://','') | replace('http://','') | truncate(28) }}
+              </a>
+            {% else %}—{% endif %}
+          </div>
+        </div>
+        <div class="fact">
+          <div class="k">建档时间</div>
+          <div class="v mono">{{ co.created_at.strftime('%Y-%m-%d') if co.created_at else '—' }}</div>
+        </div>
+        {% if co.note %}
+        <div class="fact wide">
+          <div class="k">备注</div>
+          <div class="v" style="line-height:1.75">{{ co.note }}</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ---------- 二、行业定位 ---------- #}
+    <div class="cd-sec">
+      <div class="cd-sec-h">行业定位</div>
+      <div class="pos">
+        {% if co.industry %}
+        <div class="lead">所处行业</div>
+        <div style="margin-bottom:10px">
+          该客户归属 <b class="hl">{{ co.industry }}</b> 行业
+          {% if co.scale %}，人员规模 <b class="hl">{{ co.scale }}</b>{% endif %}
+          {% if co.revenue %}，营收 <b class="hl">{{ co.revenue }}</b>{% endif %}。
+          {% if co.stock_code %}已在资本市场挂牌（<span class="mono">{{ co.stock_code }}</span>），信息披露相对完整，可用于交叉验证组织与财务信息。{% endif %}
+        </div>
+
+        {% if peers %}
+        <div class="lead">同行业客户（本系统内 {{ peers|length }} 家）</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+          {% for p in peers %}
+          <a class="tag tag-line" style="text-decoration:none"
+             href="{{ U }}/clients/{{ p.id }}"
+             title="{{ p.name }}{% if p.n_open %} · {{ p.n_open }} 个在招{% endif %}">
+            {{ p.short_name or p.name }}{% if p.n_open %} <span class="mono">{{ p.n_open }}</span>{% endif %}
+          </a>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if subs %}
+        <div class="lead">集团结构</div>
+        <div style="margin-bottom:10px">
+          旗下 <b>{{ subs|length }}</b> 家子公司：
+          {% for s in subs %}
+            <a href="{{ U }}/clients/{{ s.id }}">{{ s.short_name or s.name }}</a>{% if not loop.last %}、{% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if talent_cities %}
+        <div class="lead">人才分布（按城市）</div>
+        <div class="dist">
+          {% set cmax = talent_cities | map(attribute='n') | max %}
+          {% for c in talent_cities %}
+          <div class="d">
+            <span class="lb" title="{{ c.label }}">{{ c.label }}</span>
+            <span class="bar"><i style="width:{{ (c.n / cmax * 100)|round(0,'floor')|int }}%"></i></span>
+            <span class="n">{{ c.n }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% else %}
+        <div style="color:var(--t3)">
+          还没有标注行业。补充行业信息后，这里会自动生成行业定位分析、
+          同行业客户对比和集团结构说明。
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ---------- 三、组织架构 ---------- #}
+    <div class="cd-sec">
+      <div class="cd-sec-h">
+        组织架构
+        <span class="org-n">{% if org_n %}{{ org_n }} 个部门单元{% else %}未录入{% endif %}</span>
+        {% if user.perms.edit %}
+        <a href="javascript:void(0)" onclick="orgAdd({{ co.id }}, null)"
+           style="margin-left:auto;font-size:12px;color:var(--info);text-transform:none;letter-spacing:0;text-decoration:none">+ 添加部门</a>
+        {% endif %}
+      </div>
+      {% if org_roots %}
+      <div class="org">
+        <ul>
+        {% for u in org_roots recursive %}
+          <li>
+            <span class="ou {{ 'unc' if u.parent_uncertain }}">
+              {{ u.name }}
+              {% for t in (u.function_tags or []) %}<span class="ft">{{ t }}</span>{% endfor %}
+              {% if u.parent_uncertain %}
+              <span class="q" title="汇报关系待确认：这条边的父子关系是推断的，需要人工核实">?</span>
+              {% endif %}
+              {% if user.perms.edit %}
+              <a href="javascript:void(0)" onclick="orgAdd({{ co.id }}, {{ u.id }})"
+                 style="font-size:11px;color:var(--t3);text-decoration:none" title="在该部门下添加子部门">＋</a>
+              {% endif %}
+            </span>
+            {% if u.children %}
+              <ul>{{ loop(u.children) }}</ul>
+            {% endif %}
+          </li>
+        {% endfor %}
+        </ul>
+      </div>
+      {% else %}
+      <div class="empty-sm">
+        还没有组织架构记录。录入候选人时如果简历里写了所在部门，系统会逐步沉淀；
+        也可以手工添加，用于判断「这个岗位归谁管、决策链有多长」。
+        {% if user.perms.edit %}
+        <div style="margin-top:10px">
+          <button class="btn btn-sm" onclick="orgAdd({{ co.id }}, null)">+ 添加第一个部门</button>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    {# ---------- 四、子公司 ---------- #}
+    {% if subs %}
+    <div class="cd-sec">
+      <div class="cd-sec-h">
+        子公司 / 分支机构
+        <span class="org-n">{{ subs|length }} 家</span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">
+        {% for s in subs %}
+        <a class="sub-card" href="{{ U }}/clients/{{ s.id }}">
+          <div class="n">{{ s.name }}</div>
+          <div class="m">
+            {% if s.short_name %}{{ s.short_name }} · {% endif %}
+            {{ s.industry or '行业未标注' }}
+            {% if s.scale %} · {{ s.scale }}{% endif %}
+            {% if s.revenue %} · 营收 {{ s.revenue }}{% endif %}
+            {% if s.stock_code %} · <span class="mono">{{ s.stock_code }}</span>{% endif %}
+          </div>
+          {% if s.note %}
+          <div class="m" style="color:var(--t2);margin-top:5px">{{ s.note|truncate(52) }}</div>
+          {% endif %}
+          <div class="st">
+            <span>项目 <b>{{ s.n_prj or 0 }}</b></span>
+            {% if s.n_open %}<span>在招 <b>{{ s.n_open }}</b></span>{% endif %}
+            <span>人才 <b>{{ s.n_person or 0 }}</b></span>
+            <span>联系人 <b>{{ s.n_contact or 0 }}</b></span>
+            {% if s.website %}
+            <span class="t3 mono" style="font-size:11px">{{ s.website | replace('https://','') | replace('http://','') | truncate(20) }}</span>
+            {% endif %}
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+      <div class="s12 t3" style="margin-top:10px">
+        点卡片进入该子公司的独立档案，可单独维护它的组织架构和项目。
+      </div>
+    </div>
+    {% endif %}
+
+    <div style="height:24px"></div>
+  </div>
+
+  {# ==================== 右：业务面 ==================== #}
+  <div class="cd-col">
+
+    {# ---- 在招项目 ---- #}
+    <div class="side-sec">
+      <div class="side-t">
+        <span>项目（{{ projects|length }}）</span>
+        {% if user.perms.edit %}
+        <a href="{{ U }}/projects/new">+ 新建</a>
+        {% endif %}
+      </div>
+      {% for pr in projects %}
+      <div class="mini">
+        <div class="h">
+          <div>
+            <div class="t"><a href="{{ U }}/projects/{{ pr.id }}">{{ pr.name }}</a></div>
+            <div class="m">{{ pr.code }}{% if pr.function_name %} · {{ pr.function_name }}{% endif %}
+              {% if pr.location %} · {{ pr.location }}{% endif %}</div>
+          </div>
+          <span class="tag {{ 'tag-ok' if pr.status=='open' else 'tag-gray' }}"
+                style="flex:none">{{ '在招' if pr.status=='open' else ('暂停' if pr.status=='paused' else '已结束') }}</span>
+        </div>
+        <div class="row">
+          <span>候选人 <b>{{ pr.n_cand or 0 }}</b></span>
+          <span>推进中 <b>{{ pr.n_active or 0 }}</b></span>
+          {% if pr.salary_min or pr.salary_max %}
+          <span class="mono">{{ pr.salary_min|money }}–{{ pr.salary_max|money }}</span>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <div class="empty-sm">还没有项目。有岗位需求时建项目，候选人推进全程留痕。</div>
+      {% endfor %}
+    </div>
+
+    {# ---- 联系人 ---- #}
+    <div class="side-sec">
+      <div class="side-t">
+        <span>联系人（{{ contacts|length }}）</span>
+        {% if user.perms.edit %}
+        <a href="javascript:void(0)" onclick="ctAdd({{ co.id }})">+ 添加</a>
+        {% endif %}
+      </div>
+      <div class="mini" style="padding:4px 12px">
+        {% for c in contacts %}
+        <div class="ct">
+          <div>
+            <div class="nm">{{ c.name }}</div>
+            <div class="ti">{{ c.title or '—' }}{% if c.dept %} · {{ c.dept }}{% endif %}</div>
+          </div>
+          <div class="ph">
+            {% if c.phone %}<div>{{ c.phone }}</div>{% else %}<div class="t3">无手机</div>{% endif %}
+            {% if c.email %}<div class="t3" style="font-weight:400">{{ c.email }}</div>{% endif %}
+          </div>
+        </div>
+        {% else %}
+        <div class="empty-sm">
+          {% if user.perms.view_contact %}
+            还没有登记联系人。客户的决策人、HR、用人部门负责人建议都记上。
+          {% else %}
+            无查看权限，联系管理员开通。
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# ---- 合同 ---- #}
+    <div class="side-sec">
+      <div class="side-t"><span>合同（{{ contracts|length }}）</span></div>
+      {% for k in contracts %}
+      <div class="mini">
+        <div class="h">
+          <div>
+            <div class="t">{{ k.title }}</div>
+            <div class="m">{{ k.code or '无编号' }}{% if k.fee_rate %} · 费率 {{ k.fee_rate }}{% endif %}</div>
+          </div>
+        </div>
+        <div class="row">
+          {% if k.signed_at %}<span>签 <b class="mono">{{ k.signed_at.strftime('%Y-%m-%d') }}</b></span>{% endif %}
+          {% if k.expires_at %}<span>至 <b class="mono">{{ k.expires_at.strftime('%Y-%m-%d') }}</b></span>{% endif %}
+        </div>
+      </div>
+      {% else %}
+      <div class="empty-sm">还没有合同记录。签约后录入费率与有效期，分成计算才有依据。</div>
+      {% endfor %}
+    </div>
+
+    {# ---- 人才分布 ---- #}
+    <div class="side-sec">
+      <div class="side-t">
+        <span>在库人才（{{ n_talent }}）</span>
+        {% if n_talent %}
+        <a href="{{ U }}/talent?keyword={{ co.name|urlencode }}">查看全部</a>
+        {% endif %}
+      </div>
+      {% if talent_funcs %}
+      <div class="mini">
+        <div class="m" style="margin:0 0 4px">按部门</div>
+        <div class="dist">
+          {% set fmax = talent_funcs | map(attribute='n') | max %}
+          {% for f in talent_funcs %}
+          <div class="d">
+            <span class="lb" title="{{ f.label }}">{{ f.label }}</span>
+            <span class="bar"><i style="width:{{ (f.n / fmax * 100)|round(0,'floor')|int }}%"></i></span>
+            <span class="n">{{ f.n }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      {% for t in talents[:12] %}
+      <a class="mini" style="text-decoration:none;display:block" href="{{ U }}/talent/{{ t.id }}">
+        <div class="t">{{ t.name }}</div>
+        <div class="m">{{ t.current_title or '—' }}{% if t.city %} · {{ t.city }}{% endif %}
+          {% if t.job_status %} · {{ t.job_status }}{% endif %}</div>
+      </a>
+      {% else %}
+      <div class="empty-sm">人才库里还没有这家公司的人。</div>
+      {% endfor %}
+      {% if talents|length > 12 %}
+      <div class="s12 t3" style="margin-top:4px">还有 {{ talents|length - 12 }} 人未显示</div>
+      {% endif %}
+    </div>
+
+    <div style="height:24px"></div>
+  </div>
+</div>{# /cd #}
+  </div>{# /main-pane #}
+</div>{# /shell #}
+
+{# ---------- 添加部门弹窗 ---------- #}
+<div id="orgModal" style="display:none;position:fixed;inset:0;background:var(--mask);z-index:200;
+     align-items:center;justify-content:center">
+  <div style="width:400px;background:var(--card);border-radius:6px;padding:24px">
+    <h2 style="margin-bottom:4px" id="orgTitle">添加部门</h2>
+    <div class="s12 t3" style="margin-bottom:16px" id="orgHint"></div>
+    <form onsubmit="return orgSubmit(event)">
+      <input type="hidden" name="company_id" value="{{ co.id }}">
+      <input type="hidden" name="parent_id" id="orgParent">
+      <div style="margin-bottom:12px">
+        <label class="f">部门名称</label>
+        <input name="name" id="orgName" required placeholder="如：政企产品研发部">
+      </div>
+      <div style="margin-bottom:12px">
+        <label class="f">职能标签（逗号分隔，可选）</label>
+        <input name="tags" placeholder="如：产品,研发">
+      </div>
+      <div style="margin-bottom:16px">
+        <label class="f">汇报关系是否确定</label>
+        <select name="uncertain">
+          <option value="0">确定（简历/公开信息明确写了）</option>
+          <option value="1">不确定（推断出来的）</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="orgClose()">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+    <div id="orgMsg" class="s12" style="margin-top:8px;display:none"></div>
+  </div>
+</div>
+
+{# ---------- 添加联系人弹窗 ---------- #}
+<div id="ctModal" style="display:none;position:fixed;inset:0;background:var(--mask);z-index:200;
+     align-items:center;justify-content:center">
+  <div style="width:400px;background:var(--card);border-radius:6px;padding:24px">
+    <h2 style="margin-bottom:16px">添加联系人</h2>
+    <form onsubmit="return ctSubmit(event)">
+      <input type="hidden" name="company_id" value="{{ co.id }}">
+      <div style="margin-bottom:12px">
+        <label class="f">姓名</label>
+        <input name="name" id="ctName" required>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div style="flex:1">
+          <label class="f">职位</label>
+          <input name="title" placeholder="如：HRD">
+        </div>
+        <div style="flex:1">
+          <label class="f">部门</label>
+          <input name="dept">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:16px">
+        <div style="flex:1">
+          <label class="f">手机</label>
+          <input name="phone">
+        </div>
+        <div style="flex:1">
+          <label class="f">邮箱</label>
+          <input name="email">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="ctClose()">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+    <div id="ctMsg" class="s12" style="margin-top:8px;display:none"></div>
+  </div>
+</div>
+
+{# ---------- AI 补全弹窗 ---------- #}
+<div id="aiModal" style="display:none;position:fixed;inset:0;background:var(--mask);z-index:210;
+     align-items:center;justify-content:center;padding:24px">
+  <div style="width:620px;max-height:86vh;overflow-y:auto;background:var(--card);
+              border-radius:6px;padding:24px">
+    <h2 style="margin-bottom:4px">AI 补全客户档案</h2>
+    <div class="s12 t3" style="margin-bottom:16px" id="aiSub">
+      大模型会根据公司名推断公开信息。<b>这是模型回忆，不是实时查询工商库</b>，
+      结果可能有出入，请核对后再保存。
+    </div>
+    <div id="aiBody"></div>
+    <div id="aiFoot" style="display:none;margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn" onclick="aiClose()">取消</button>
+      <button type="button" class="btn btn-primary" onclick="aiSave()" id="aiSaveBtn">
+        保存勾选项
+      </button>
+    </div>
+    <div style="margin-top:12px;display:flex;justify-content:flex-end">
+      <button type="button" class="btn btn-sm" onclick="aiClose()" id="aiClose2">关闭</button>
+    </div>
+  </div>
+</div>
+
+{# ---------- 编辑档案弹窗 ---------- #}
+<div id="edModal" style="display:none;position:fixed;inset:0;background:var(--mask);z-index:210;
+     align-items:center;justify-content:center;padding:24px">
+  <div style="width:560px;max-height:86vh;overflow-y:auto;background:var(--card);
+              border-radius:6px;padding:24px">
+    <h2 style="margin-bottom:16px">编辑客户档案</h2>
+    <form onsubmit="return edSubmit(event)">
+      <div style="margin-bottom:12px">
+        <label class="f">公司全称</label>
+        <input name="name" value="{{ co.name }}" disabled
+               style="background:var(--bg);color:var(--t3)">
+        <div class="s12 t3" style="margin-top:3px">全称作为唯一标识，不可在此修改</div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div style="flex:1">
+          <label class="f">简称</label>
+          <input name="short_name" maxlength="64" value="{{ co.short_name or '' }}">
+        </div>
+        <div style="flex:1">
+          <label class="f">行业</label>
+          {{ IS.select(industries.tree, 'industry', co.industry, '— 未选择 —') }}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div style="flex:1">
+          <label class="f">人员规模</label>
+          <input name="scale" maxlength="32" value="{{ co.scale or '' }}">
+        </div>
+        <div style="flex:1">
+          <label class="f">营业收入</label>
+          <input name="revenue" maxlength="64" value="{{ co.revenue or '' }}">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <div style="flex:1">
+          <label class="f">股票代码</label>
+          <input name="stock_code" maxlength="32" value="{{ co.stock_code or '' }}">
+        </div>
+        <div style="flex:1">
+          <label class="f">官网</label>
+          <input name="website" maxlength="255" value="{{ co.website or '' }}">
+        </div>
+      </div>
+      <div style="margin-bottom:16px">
+        <label class="f">备注 / 主营业务</label>
+        <textarea name="note" rows="3" style="resize:vertical">{{ co.note or '' }}</textarea>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn" onclick="edClose()">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+    <div id="edMsg" class="s12" style="margin-top:8px;display:none"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+{{ T.js() }}
+<script>
+function _post(url, body){
+  return fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); });
+}
+
+/* ---------- 组织架构 ---------- */
+var _orgParentName = '';
+function orgAdd(cid, parentId){
+  document.getElementById('orgParent').value = parentId || '';
+  document.getElementById('orgTitle').textContent = parentId ? '添加子部门' : '添加部门';
+  document.getElementById('orgHint').textContent = parentId
+    ? '将添加在所选部门之下' : '添加在组织架构顶层';
+  document.getElementById('orgModal').style.display = 'flex';
+  document.getElementById('orgName').focus();
+}
+function orgClose(){ document.getElementById('orgModal').style.display = 'none'; }
+
+function orgSubmit(e){
+  e.preventDefault();
+  var f = e.target;
+  var tags = (f.tags.value || '').split(/[,，]/).map(function (s) { return s.trim(); })
+                 .filter(Boolean);
+  _post('/api/add-org-unit', {
+    company_id: parseInt(f.company_id.value, 10),
+    parent_id: f.parent_id.value ? parseInt(f.parent_id.value, 10) : null,
+    name: f.name.value.trim(),
+    tags: tags,
+    uncertain: f.uncertain.value === '1'
+  }).then(function (d) {
+    var m = document.getElementById('orgMsg');
+    if (d.ok) { location.reload(); return; }
+    m.style.display = 'block';
+    m.style.color = 'var(--risk)';
+    m.textContent = d.error || '保存失败';
+  }).catch(function () {
+    var m = document.getElementById('orgMsg');
+    m.style.display = 'block'; m.style.color = 'var(--risk)';
+    m.textContent = '网络异常，请重试';
+  });
+  return false;
+}
+
+/* ---------- 联系人 ---------- */
+function ctAdd(cid){
+  document.getElementById('ctModal').style.display = 'flex';
+  document.getElementById('ctName').focus();
+}
+function ctClose(){ document.getElementById('ctModal').style.display = 'none'; }
+
+function ctSubmit(e){
+  e.preventDefault();
+  var f = e.target;
+  _post('/api/create-contact', {
+    company_id: parseInt(f.company_id.value, 10),
+    name: f.name.value.trim(),
+    title: f.title.value.trim(),
+    dept: f.dept.value.trim(),
+    phone: f.phone.value.trim(),
+    email: f.email.value.trim()
+  }).then(function (d) {
+    var m = document.getElementById('ctMsg');
+    if (d.ok) { location.reload(); return; }
+    m.style.display = 'block';
+    m.style.color = 'var(--risk)';
+    m.textContent = d.error || '保存失败';
+  }).catch(function () {
+    var m = document.getElementById('ctMsg');
+    m.style.display = 'block'; m.style.color = 'var(--risk)';
+    m.textContent = '网络异常，请重试';
+  });
+  return false;
+}
+
+/* 点遮罩关闭 */
+document.getElementById('orgModal').addEventListener('click', function (e) {
+  if (e.target === this) orgClose();
+});
+document.getElementById('ctModal').addEventListener('click', function (e) {
+  if (e.target === this) ctClose();
+});
+
+/* ================= AI 补全 ================= */
+var CID = {{ co.id }};
+var _aiData = null;
+
+function aiEnrich(){
+  var btn = document.getElementById('aiBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '推断中…'; }
+
+  var m = document.getElementById('aiModal');
+  m.style.display = 'flex';
+  document.getElementById('aiBody').innerHTML =
+    '<div class="s12 t3" style="padding:20px 0">正在让大模型推断，通常需要 10–30 秒…</div>';
+  document.getElementById('aiFoot').style.display = 'none';
+
+  _post('/api/client-enrich', {name: {{ co.name|tojson }}, company_id: CID})
+    .then(function (d) {
+      if (btn) { btn.disabled = false; btn.textContent = 'AI 补全档案'; }
+      if (!d.ok) {
+        document.getElementById('aiBody').innerHTML =
+          '<div style="color:var(--risk);font-size:13px">' +
+          (d.error || '补全失败') + '</div>';
+        return;
+      }
+      _aiData = d.data;
+      renderAi(d.data);
+    }).catch(function (ex) {
+      if (btn) { btn.disabled = false; btn.textContent = 'AI 补全档案'; }
+      document.getElementById('aiBody').innerHTML =
+        '<div style="color:var(--risk);font-size:13px">网络异常：' + ex + '</div>';
+    });
+}
+
+var AI_FIELDS = [
+  ['short_name','简称'], ['industry','行业'], ['scale','人员规模'],
+  ['revenue','营业收入'], ['stock_code','股票代码'], ['website','官网'],
+  ['founded_year','成立年份'], ['headquarters','总部城市']
+];
+
+function renderAi(d){
+  var conf = d.confidence || 'unknown';
+  var confCn = {high:'可信度高', medium:'中等把握', low:'把握较低', unknown:'无法判断'}[conf] || conf;
+  var color = {high:'var(--ok)', medium:'var(--warn)', low:'var(--risk)',
+               unknown:'var(--t3)'}[conf] || 'var(--t3)';
+
+  var html = [];
+  html.push('<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
+    '<span class="tag" style="border:1px solid ' + color + ';color:' + color +
+    ';background:transparent">' + confCn + '</span>' +
+    '<span class="s12 t3">' + escapeHtml(d.confidence_note || '') + '</span></div>');
+
+  if (conf === 'unknown' || conf === 'low') {
+    html.push('<div style="background:var(--risk-bg);border:1px solid var(--risk-line);' +
+      'border-radius:4px;padding:10px 12px;font-size:12px;color:var(--risk);' +
+      'line-height:1.7;margin-bottom:14px">⚠ 模型对这家公司把握不大，' +
+      '以下内容是推测，<b>不要直接采信</b>。建议核对官网或企查查后再填。</div>');
+  }
+
+  var rows = [];
+  AI_FIELDS.forEach(function (pair) {
+    var k = pair[0], cn = pair[1];
+    var v = d[k];
+    if (!v) return;
+    rows.push(aiRow(k, cn, v, d));
+  });
+  if (d.main_business) rows.push(aiRow('note', '主营', d.main_business, d));
+
+  if (!rows.length) {
+    html.push('<div class="s12 t3" style="padding:12px 0">' +
+      '模型没有给出可用的信息。可以手工点「编辑」填写。</div>');
+  } else {
+    html.push('<div style="border:1px solid var(--line);border-radius:5px">' +
+      rows.join('') + '</div>');
+    html.push('<div class="s12 t3" style="margin-top:8px">' +
+      '勾选的字段会写入档案。系统里已有值的字段默认不勾，避免覆盖你填的内容。</div>');
+  }
+
+  // 子公司
+  var subs = d.subsidiaries || [];
+  if (subs.length) {
+    var items = subs.map(function (s) {
+      return '<div style="display:flex;gap:8px;align-items:center;padding:5px 0">' +
+        '<input type="checkbox" ' + (s.exists ? 'disabled' : '') +
+        ' data-sub="' + escapeHtml(s.name) + '"' + (s.exists ? '' : ' checked') + '>' +
+        '<span style="font-size:13px">' + escapeHtml(s.name) + '</span>' +
+        (s.exists ? '<span class="ai-note">库中已有</span>' :
+         '<span class="s12 t3">将新建</span>') + '</div>';
+    }).join('');
+    html.push('<div style="margin-top:16px">' +
+      '<div class="s12 t3" style="margin-bottom:6px">推断的子公司（勾选后会建档）</div>' +
+      '<div style="border:1px solid var(--line);border-radius:5px;padding:8px 12px">' +
+      items + '</div></div>');
+  }
+
+  document.getElementById('aiBody').innerHTML = html.join('');
+  document.getElementById('aiFoot').style.display = 'flex';
+  document.getElementById('aiClose2').style.display = 'none';
+}
+
+function aiRow(k, cn, v, d){
+  var old = (d._existing && d._existing[k]) || '';
+  // 已有值就不默认勾选，防止覆盖人工填写
+  var checked = old ? '' : ' checked';
+  return '<div style="display:grid;grid-template-columns:78px 1fr auto;gap:10px;' +
+    'align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)">' +
+    '<span class="s12 t3">' + cn + '</span>' +
+    '<span style="font-size:13px;word-break:break-word">' + escapeHtml(String(v)) +
+      (old && old !== v ? '<br><span class="s12 t3">现有：' + escapeHtml(old) + '</span>' : '') +
+    '</span>' +
+    '<input type="checkbox"' + checked + ' data-k="' + k +
+    '" data-v="' + escapeHtml(String(v)) + '">' +
+    '</div>';
+}
+
+function aiSave(){
+  var fields = {};
+  document.querySelectorAll('#aiBody input[data-k]').forEach(function (b) {
+    if (b.checked) fields[b.dataset.k] = b.dataset.v;
+  });
+  var subs = [];
+  document.querySelectorAll('#aiBody input[data-sub]').forEach(function (b) {
+    if (b.checked) subs.push(b.dataset.sub);
+  });
+
+  if (!Object.keys(fields).length && !subs.length) {
+    alert('没有勾选任何字段');
+    return;
+  }
+
+  var btn = document.getElementById('aiSaveBtn');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+
+  // 先存字段，再建子公司，串行避免部分成功难排查
+  _post('/api/client-save', {company_id: CID, fields: fields})
+    .then(function (d) {
+      if (!d.ok) throw new Error(d.error || '保存失败');
+      if (!subs.length) return null;
+      return _post('/api/create-subsidiaries',
+                   {parent_id: CID, names: subs});
+    }).then(function (d2) {
+      if (d2 && !d2.ok) {
+        alert('字段已保存，但子公司建档失败：' + (d2.error || ''));
+      }
+      location.reload();
+    }).catch(function (ex) {
+      btn.disabled = false;
+      btn.textContent = '保存勾选项';
+      alert('保存失败：' + ex.message);
+    });
+}
+
+function aiClose(){
+  document.getElementById('aiModal').style.display = 'none';
+}
+
+/* ================= 编辑档案 ================= */
+function editOpen(){ document.getElementById('edModal').style.display = 'flex'; }
+function edClose(){ document.getElementById('edModal').style.display = 'none'; }
+
+function edSubmit(e){
+  e.preventDefault();
+  var f = e.target;
+  var fields = {
+    short_name: f.short_name.value.trim(),
+    industry: f.industry.value,
+    scale: f.scale.value.trim(),
+    revenue: f.revenue.value.trim(),
+    stock_code: f.stock_code.value.trim(),
+    website: f.website.value.trim(),
+    note: f.note.value.trim()
+  };
+  _post('/api/client-save', {company_id: CID, fields: fields})
+    .then(function (d) {
+      if (d.ok) { location.reload(); return; }
+      var m = document.getElementById('edMsg');
+      m.style.display = 'block';
+      m.style.color = 'var(--risk)';
+      m.textContent = d.error || '保存失败';
+    }).catch(function () {
+      var m = document.getElementById('edMsg');
+      m.style.display = 'block'; m.style.color = 'var(--risk)';
+      m.textContent = '网络异常，请重试';
+    });
+  return false;
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+document.getElementById('aiModal').addEventListener('click', function (e) {
+  if (e.target === this) aiClose();
+});
+document.getElementById('edModal').addEventListener('click', function (e) {
+  if (e.target === this) edClose();
+});
+</script>
+{% endblock %}

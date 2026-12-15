@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}登录 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.login-page{
+  min-height:100vh;display:flex;align-items:center;justify-content:center;
+  background:var(--bg);padding:24px;
+}
+.login-box{
+  width:360px;background:var(--card);border:1px solid var(--line);
+  border-radius:6px;padding:32px;
+}
+.login-box .logo{font-size:18px;font-weight:500;letter-spacing:.3px}
+.login-box .sub{font-size:13px;color:var(--t3);margin:4px 0 24px}
+.login-box .field{margin-bottom:16px}
+.login-box .btn{width:100%;padding:8px;margin-top:8px}
+.login-box .foot{
+  margin-top:24px;padding-top:16px;border-top:1px solid var(--line);
+  font-size:12px;color:var(--t3);line-height:1.7;
+}
+</style>
+{% endblock %}
+
+{# 登录页不渲染顶部导航栏 #}
+{% block chrome %}{% endblock %}
+
+{% block body %}
+<div class="login-page">
+  <form class="login-box" method="post" action="{{ U }}/login">
+    <div class="logo">人才地图</div>
+    <div class="sub">猎头业务工作台</div>
+    {% if error %}<div class="alert alert-risk">{{ error }}</div>{% endif %}
+    <div class="field">
+      <label class="f" for="u">账号</label>
+      <input id="u" type="text" name="username" autocomplete="username" autofocus>
+    </div>
+    <div class="field">
+      <label class="f" for="p">密码</label>
+      <input id="p" type="password" name="password" autocomplete="current-password">
+    </div>
+    <button class="btn btn-primary" type="submit">登录</button>
+    <div class="foot">登录记录会写入审计日志。连续输错 5 次锁定 15 分钟。</div>
+  </form>
+</div>
+{% endblock %}

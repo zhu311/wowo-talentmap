@@ -1,0 +1,251 @@
+{% extends "base.html" %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}人才 · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+<style>
+.toolbar{background:var(--card);border-bottom:1px solid var(--line);padding:16px 24px}
+.search-row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.search-row .fld{flex:none}
+.search-row .fld input,.search-row .fld select{width:auto;min-width:110px}
+.search-row .fld.wide input{min-width:240px}
+.dim-toggle{
+  font-size:12px;color:var(--info);cursor:pointer;background:none;border:none;
+  padding:6px 0;font-family:inherit;
+}
+.adv{display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.adv.open{display:block}
+.adv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.chip{
+  font-size:12px;padding:3px 8px;border-radius:3px;background:var(--bg);
+  color:var(--t2);border:1px solid var(--line);
+}
+.chip b{font-weight:500;color:var(--t1)}
+.result-bar{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px 24px;font-size:13px;color:var(--t2);
+}
+.who{display:flex;flex-direction:column;gap:2px}
+.who .n{font-weight:500;color:var(--t1)}
+.who .c{font-size:12px;color:var(--t3)}
+.pager{display:flex;gap:8px;justify-content:center;padding:24px}
+</style>
+{% endblock %}
+{% block body %}
+<div class="shell">
+
+  {# ============ 左：树状筛选 ============
+     宏在 _filter_pane.html，详情页调用的是同一份。
+     「点进详情页左边筛选不动」不是靠人记得同步两份代码，而是共用一份。 #}
+  {{ F.talent(tree, f, U ~ '/talent', True) }}
+
+  {# ============ 右：列表 ============ #}
+  <div class="main-pane">
+
+<div class="toolbar">
+  <form method="get" action="{{ U }}/talent" id="sf">
+    <div class="search-row">
+      <div class="fld wide">
+        <label class="f">关键词</label>
+        <input type="search" name="keyword" value="{{ f.keyword or '' }}"
+               placeholder="姓名 / 职位 / 公司 / 学校 / 诉求">
+      </div>
+      <div class="fld">
+        <label class="f">地区</label>
+        <input type="text" name="city" value="{{ f.city or '' }}" placeholder="杭州">
+      </div>
+      <div class="fld">
+        <label class="f">公司</label>
+        <input type="text" name="company" value="{{ f.company or '' }}">
+      </div>
+      <div class="fld">
+        <label class="f">职位</label>
+        <input type="text" name="title" value="{{ f.title or '' }}">
+      </div>
+      <div class="fld">
+        <label class="f">排序</label>
+        <select name="sort">
+          <option value="recent" {{ 'selected' if g.sort in (None,'recent') }}>最近更新</option>
+          <option value="created" {{ 'selected' if g.sort=='created' }}>最新入库</option>
+          <option value="salary" {{ 'selected' if g.sort=='salary' }}>薪资降序</option>
+          <option value="years" {{ 'selected' if g.sort=='years' }}>年限降序</option>
+        </select>
+      </div>
+      <div class="fld">
+        <button class="btn btn-primary" type="submit">搜索</button>
+      </div>
+      <div class="fld"><button class="dim-toggle" type="button" onclick="tg()">更多条件（共 15 维）</button></div>
+    </div>
+
+    <div class="adv" id="adv">
+      <div class="adv-grid">
+        <div><label class="f">姓名</label>
+          <input type="text" name="name" value="{{ f.name or '' }}"></div>
+        <div><label class="f">行业</label>
+          <input type="text" name="industry" value="{{ f.industry or '' }}"></div>
+        <div><label class="f">职能</label>
+          <input type="text" name="function" value="{{ f.function or '' }}"></div>
+        <div><label class="f">学历</label>
+          <select name="education">
+            <option value="">不限</option>
+            {% for e in ['大专','本科','硕士','博士','MBA','EMBA'] %}
+            <option value="{{ e }}" {{ 'selected' if f.education==e }}>{{ e }}</option>
+            {% endfor %}
+          </select></div>
+        <div><label class="f">年限（起）</label>
+          <input type="number" name="y_min" value="{{ g.y_min or '' }}" min="0" step="1"></div>
+        <div><label class="f">年限（止）</label>
+          <input type="number" name="y_max" value="{{ g.y_max or '' }}" min="0" step="1"></div>
+        <div><label class="f">薪资（起，元/月）</label>
+          <input type="number" name="s_min" value="{{ g.s_min or '' }}" min="0" step="1000"></div>
+        <div><label class="f">薪资（止，元/月）</label>
+          <input type="number" name="s_max" value="{{ g.s_max or '' }}" min="0" step="1000"></div>
+        <div><label class="f">求职状态</label>
+          <select name="status">
+            <option value="">不限</option>
+            {% for s in ['在职','看机会','离职'] %}
+            <option value="{{ s }}" {{ 'selected' if f.status==s }}>{{ s }}</option>
+            {% endfor %}
+          </select></div>
+        <div><label class="f">标签</label>
+          <input type="text" name="tag" value="{{ f.tag or '' }}" placeholder="如 可接受出差"></div>
+        <div><label class="f">最近联系</label>
+          <select name="contacted">
+            <option value="">不限</option>
+            <option value="7d" {{ 'selected' if f.contacted=='7d' }}>7 天内</option>
+            <option value="30d" {{ 'selected' if f.contacted=='30d' }}>30 天内</option>
+            <option value="90d" {{ 'selected' if f.contacted=='90d' }}>90 天内</option>
+            <option value="never" {{ 'selected' if f.contacted=='never' }}>从未联系</option>
+          </select></div>
+        <div><label class="f">归属人</label>
+          <select name="owner">
+            <option value="">不限</option>
+            <option value="me" {{ 'selected' if f.owner=='me' }}>只看我的</option>
+            <option value="none" {{ 'selected' if f.owner=='none' }}>未分配</option>
+          </select></div>
+        <div><label class="f">是否锁定</label>
+          <select name="locked">
+            <option value="">不限</option>
+            <option value="1" {{ 'selected' if f.locked=='1' }}>已锁定</option>
+            <option value="0" {{ 'selected' if f.locked=='0' }}>未锁定</option>
+          </select></div>
+      </div>
+    </div>
+  </form>
+
+  {% if res.dims_used %}
+  <div class="chips">
+    <span class="s12 t3">已用条件：</span>
+    {% for d in res.dims_used %}
+      <span class="chip"><b>{{ dict(dims).get(d, d) }}</b></span>
+    {% endfor %}
+    <a class="chip" href="{{ U }}/talent" style="border-style:dashed">清空</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="result-bar">
+  <div>共 <b class="mono">{{ res.total }}</b> 人{% if res.total > res.limit %}
+    ，第 {{ page }} 页{% endif %}</div>
+  <div style="display:flex;align-items:center;gap:16px">
+    <span class="s12 t3">数据范围：{{ user.data_scope }}</span>
+    <a class="btn btn-primary btn-sm" href="{{ U }}/talent/new">+ 新增人才</a>
+  </div>
+</div>
+
+<div class="wrap" style="padding-top:0">
+  <div class="card card-b flush">
+    {% if res.rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>姓名</th>
+          <th>现公司 / 职位</th>
+          <th>地区</th>
+          <th>年限</th>
+          <th class="num">现薪</th>
+          <th class="num">期望</th>
+          <th>溯源</th>
+          <th>在跟</th>
+          <th>最近联系</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in res.rows %}
+        <tr>
+          <td>
+            <div class="who">
+              {# 详情链接带上当前筛选：详情页的「返回上一级」靠它才能回到
+                 同一个筛选结果，而不是清空重来。 #}
+              <span class="n"><a href="{{ U }}/talent/{{ r.id }}{{ ('?' ~ qs) if qs else '' }}">{{ r.name }}</a>
+                {% if r.is_locked %}<span class="tag tag-gray s12">锁定</span>{% endif %}
+              </span>
+              <span class="c">{{ r.education_level or '' }}{% if r.school %} · {{ r.school }}{% endif %}</span>
+            </div>
+          </td>
+          <td>
+            <div class="who">
+              <span class="n" style="font-weight:400">{{ r.current_company_name or '—' }}</span>
+              <span class="c">{{ r.current_title or '' }}</span>
+            </div>
+          </td>
+          <td>{{ r.city or '—' }}</td>
+          <td class="mono">{{ r.years_exp|int if r.years_exp is not none else '—' }}</td>
+          <td class="num">{{ r.salary_current|money }}</td>
+          <td class="num">{{ r.salary_expected|money }}</td>
+          <td>
+            {% if r.prov_count %}
+              {% set c = r.min_conf|float %}
+              <span class="dot {{ 'dot-risk' if c < 0.5 else ('dot-warn' if c < 0.8 else 'dot-ok') }}"></span>
+              <span class="s12 t2">{{ r.prov_count }} 项</span>
+            {% else %}
+              <span class="s12 t3">无</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ r.active_projects or '—' }}</td>
+          <td class="s12 t2">{{ r.last_contact_at.strftime('%m-%d') if r.last_contact_at else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">
+      {% if any_filter %}
+      <strong>没有符合条件的候选人</strong>
+      换个关键词，或清空筛选条件再试。<br>
+      也可以<a href="{{ U }}/talent">查看全部人才</a>。
+      {% else %}
+      <strong>人才库还是空的</strong>
+      可以<a href="{{ U }}/talent/new">新增人才</a>手工录入，
+      或批量导入 Word / PDF / Excel 简历。
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if res.total > res.limit %}
+  <div class="pager">
+    {% if page > 1 %}
+      <a class="btn btn-sm" href="?{{ qs }}&page={{ page-1 }}">上一页</a>
+    {% endif %}
+    <span class="btn btn-sm" style="cursor:default">第 {{ page }} / {{ (res.total // res.limit) + 1 }} 页</span>
+    {% if page * res.limit < res.total %}
+      <a class="btn btn-sm" href="?{{ qs }}&page={{ page+1 }}">下一页</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  </div>{# /main-pane #}
+</div>{# /shell #}
+{% endblock %}
+{% block script %}
+{{ T.js() }}
+<script>
+function tg(){
+  var a=document.getElementById('adv');
+  a.classList.toggle('open');
+}
+{% if res.dims_used %}document.getElementById('adv').classList.add('open');{% endif %}
+</script>
+{% endblock %}
