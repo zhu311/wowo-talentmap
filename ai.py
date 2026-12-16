@@ -328,7 +328,7 @@ def parse_resume(conn, actor, resume_text, project_id=None, person_name=None,
     src_id = biz.create_source(
         conn, actor, "model_extracted",
         title=f"AI 解析简历：{name}",
-        provider=f"模型解析 ·{model_used}",
+        provider=f"模型解析 · {model_used}",
         reliability=2, note=note, ip=ip, ua=ua)
 
     # ---- 改 3：先建公司（当前 + 全部履历）----

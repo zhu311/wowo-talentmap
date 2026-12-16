@@ -2,6 +2,14 @@
 
 面向猎头公司与招聘团队的人才数据管理工具。核心是把「人」「项目」「客户」三件事放在同一张图上，让顾问能看清一个人现在在哪、曾经在哪、和哪个在招岗位对得上。
 
+开源 MIT 协议，可自建部署。纯 Python 标准库实现 Web 层，无前端构建步骤，
+一个进程加一个 PostgreSQL 就能跑起来。
+
+> **适合谁用**：想把人才数据收回自己手里的猎头团队、需要私有化部署的招聘部门、
+> 想研究「招聘领域业务系统怎么设计」的开发者。
+>
+> **不适合谁用**：需要开箱即用的 SaaS、要移动端 App、要对接第三方招聘平台的场景。
+
 ## 它解决什么问题
 
 猎头业务的痛点不是「记不住人」，而是「记了但用不上」：
@@ -82,11 +90,15 @@ TM_LLM_MODEL_COMPLEX=your-strong-model
 ### 4. 初始化管理员
 
 ```bash
-export TM_ADMIN_PWD='your-strong-password'
+export TM_ADMIN_PWD='你的强密码（至少12位，含字母和数字）'
 python3 seed_admin.py
 ```
 
-生成的账号是 `admin`，首次登录会强制改密。
+生成的账号是 `admin`。**本项目不提供默认口令**：`TM_ADMIN_PWD` 未设置时脚本会
+直接报错退出，密码强度不足也会被拒绝。这样做是因为默认密码一旦写进源码，
+随仓库公开就等于把每个部署的管理员入口贴在网上。
+
+登录后可在顶栏进入「修改密码」页更换。改密后其他设备上的会话会立即失效。
 
 ### 5. 启动
 
@@ -104,7 +116,7 @@ python3 server.py
 | `TM_V2_PORT` | 监听端口 | `8010` |
 | `TM_URL_PREFIX` | 反代路径前缀 | 空（根路径） |
 | `TM_CONF_DIR` | 配置文件目录 | `conf/` |
-| `TM_ADMIN_PWD` | 初始化 admin 的密码 | 内置默认值 |
+| `TM_ADMIN_PWD` | 初始化 admin 的密码 | **无默认，必须设置** |
 | `TM_LLM_*` | 模型接入参数 | 读 `conf/llm.env` |
 
 ## 目录结构
@@ -144,18 +156,47 @@ Restart=always
 
 ## 安全说明
 
-- 密码用 PBKDF2 加盐哈希存储，数据库中不存明文
+- 密码用 PBKDF2-SHA256（26 万轮）加盐哈希存储，数据库中不存明文
 - 联系人等敏感字段用 Fernet 加密，密钥在 `conf/secret.key`，**不要提交到仓库**
-- 会话令牌只存哈希，Cookie 为 HttpOnly + SameSite=Lax
+- 会话令牌只存哈希，Cookie 为 HttpOnly + SameSite=Lax（HTTPS 下自动加 Secure）
+- 新增「修改密码」页面（`/password`），改密后其他设备的会话立即失效
+- `must_change_pwd` 为真时，除改密页外所有请求都会被重定向到改密页
+- 登录连续失败 5 次锁定 15 分钟
 - 审计记录由数据库触发器保护，不可修改或删除
 - 权限分五档角色，数据可见范围分「全部 / 本团队 / 本人」
+- 响应头带 CSP、X-Frame-Options、X-Content-Type-Options
+
+**部署时请务必做到：**
+
+1. 用强密码初始化管理员（见上文第 4 步，脚本会校验强度，不提供默认口令）
+2. 服务只监听回环地址，对外由 nginx 做 TLS 终止
+3. `conf/` 目录放在代码目录之外，并通过 `TM_CONF_DIR` 指定
+4. 数据库不要直接暴露到公网
 
 ## 已知限制
 
-- 简历解析依赖外部模型接口，没有配置时相关按钮不可用，其余功能不受影响
-- 导出 PDF 尚未实现
+- 简历解析与智能匹配依赖外部模型接口，没有配置时相关按钮不可用，其余功能不受影响
+- 尚未支持向量召回与重排，匹配走「规则实时打分 + LLM 写理由」，
+  设计取舍见 [MATCHING_ENGINE.md](MATCHING_ENGINE.md)
+- 导出 PDF 依赖可选组件，未安装时导出不可用
 - 联系人加密字段的批量导出需二次授权
+- 无内置的「忘记密码」流程，管理员密码丢失需直接改数据库：
+  `python3 -c "import core; h,s=core.hash_password('新密码'); print(h,s)"`
+  再把 `password_hash` / `password_salt` 更新到 `users` 表
+
+## 参与贡献
+
+欢迎提 Issue 和 Pull Request。提交前请确认：
+
+- 不要提交任何真实的人才数据、客户信息或凭据
+- 数据库结构变更请同时更新 `sql/001_schema.sql`
+- 涉及权限判断的改动请在 PR 描述里说明影响范围
+
+发现安全漏洞请不要开公开 Issue，处理方式见 [SECURITY.md](SECURITY.md)。
 
 ## 许可
 
-内部项目，未附开源许可证。使用前请与作者联系。
+本项目使用 [MIT License](LICENSE)。
+
+分发的第三方组件及其许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
