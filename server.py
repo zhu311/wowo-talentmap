@@ -516,6 +516,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/client-save":
             return self.api_client_save(conn, actor, f)
 
+        if path == "/api/client-promote":
+            return self.api_client_promote(conn, actor, f)
+
         if path == "/api/create-subsidiaries":
             return self.api_create_subsidiaries(conn, actor, f)
 
@@ -698,7 +701,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(name) > 255:
             return self.send_json({"ok": False, "error": "项目名称过长"}, 400)
 
-        # 客户：可以选已有公司，也可以填新公司名（自动建档）
+        # 客户：选已有客户，或同步录入新客户。项目必须挂在客户下——
+        # 岗位需求方是猎头业务的起点，没有甲方的项目无法推进。
         client_id = None
         raw_cid = (f.get("client_company_id") or "").strip()
         client_name = (f.get("client_name") or "").strip()
@@ -708,14 +712,27 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 client_id = None
             if client_id:
-                exists = q(conn, "SELECT id FROM companies WHERE id=%s",
+                # 只接受真客户：候选人任职公司不能直接当甲方
+                exists = q(conn, """SELECT id, name FROM companies
+                                    WHERE id=%s AND is_client""",
                            (client_id,), one=True)
                 if not exists:
-                    return self.send_json({"ok": False, "error": "所选客户不存在"}, 400)
+                    return self.send_json({
+                        "ok": False,
+                        "error": "所选客户不存在或不是客户（公司档案需先转为客户）"},
+                        400)
         elif client_name:
-            # 复用 AI 解析那套「按名字归一取或建」，避免重复建档
+            # 建项目时同步录入的新客户：as_client=True 才会进客户列表。
+            # 复用 ensure_company 的按名归一，避免「XX（杭州）」和「XX」建两家。
             client_id, _ = ai.ensure_company(conn, actor, client_name,
-                                             None, self.client_ip(), self.ua())
+                                             None, self.client_ip(), self.ua(),
+                                             as_client=True)
+
+        if not client_id:
+            return self.send_json({
+                "ok": False,
+                "error": "项目必须关联客户：请选择已有客户，或填写新客户名称"},
+                400)
 
         for key, label in (("salary_min", "薪资下限"), ("salary_max", "薪资上限"),
                            ("headcount", "招聘人数")):
@@ -821,7 +838,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(name) > 255:
             return self.send_json({"ok": False, "error": "项目名称过长"}, 400)
 
-        # 客户可换：选已有公司，或填新公司名自动建档
+        # 客户可换：选已有客户，或填新客户名同步建档
         client_id = old["client_company_id"]
         raw_cid = (f.get("client_company_id") or "").strip()
         client_name = (f.get("client_name") or "").strip()
@@ -830,12 +847,23 @@ class Handler(BaseHTTPRequestHandler):
                 client_id = int(raw_cid)
             except ValueError:
                 return self.send_json({"ok": False, "error": "客户 ID 无效"}, 400)
-            if not q(conn, "SELECT 1 FROM companies WHERE id=%s",
-                     (client_id,), one=True):
-                return self.send_json({"ok": False, "error": "所选客户不存在"}, 400)
-        elif client_name and client_name != (old["name"] or ""):
+            # 只接受真客户，与新建项目保持一致
+            if not q(conn, """SELECT 1 FROM companies
+                              WHERE id=%s AND is_client""", (client_id,), one=True):
+                return self.send_json({
+                    "ok": False,
+                    "error": "所选客户不存在或不是客户（公司档案需先转为客户）"},
+                    400)
+        elif client_name:
             client_id, _ = ai.ensure_company(conn, actor, client_name,
-                                             None, self.client_ip(), self.ua())
+                                             None, self.client_ip(), self.ua(),
+                                             as_client=True)
+
+        if not client_id:
+            return self.send_json({
+                "ok": False,
+                "error": "项目必须关联客户：请选择已有客户，或填写新客户名称"},
+                400)
 
         for key, label in (("salary_min", "薪资下限"), ("salary_max", "薪资上限"),
                            ("headcount", "招聘人数")):
@@ -1003,8 +1031,8 @@ class Handler(BaseHTTPRequestHandler):
 
         row = q(conn, """INSERT INTO companies
                            (name, short_name, parent_id, industry, industry_id,
-                            scale, revenue, stock_code, website, note)
-                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            scale, revenue, stock_code, website, note, is_client)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true)
                          RETURNING id, name""",
                 (name,
                  (f.get("short_name") or "").strip()[:64] or None,
@@ -1594,6 +1622,53 @@ class Handler(BaseHTTPRequestHandler):
         conn.commit()
         return self.send_json({"ok": True, "company_id": cid})
 
+    def api_client_promote(self, conn, actor, f):
+        """把已有公司档案显式转为客户。
+
+        候选人的任职公司默认只是公司档案（is_client=false），不进客户列表。
+        当其中某家真的成了我的客户时，用这个接口就地提升——档案只有一份，
+        不会重复建档，候选人履历里的公司链接也保持有效。
+
+        反向（取消客户身份）走同一接口，unpromote=1：只在它没有任何项目、
+        联系人、合同关联时允许，否则这些业务数据会失去归属。
+        """
+        if not actor["perms"].get("edit"):
+            return self.send_json({"ok": False, "error": "无编辑权限"}, 403)
+
+        try:
+            cid = int(f.get("company_id") or 0)
+        except (TypeError, ValueError):
+            return self.send_json({"ok": False, "error": "公司 ID 无效"}, 400)
+        if not q(conn, "SELECT 1 FROM companies WHERE id=%s", (cid,), one=True):
+            return self.send_json({"ok": False, "error": "公司不存在"}, 404)
+
+        unpromote = str(f.get("unpromote") or "").strip() in ("1", "true", "on")
+
+        if unpromote:
+            blockers = q(conn, """
+                SELECT (SELECT count(*) FROM projects WHERE client_company_id=%s) AS n_prj,
+                       (SELECT count(*) FROM client_contacts WHERE company_id=%s) AS n_cc,
+                       (SELECT count(*) FROM client_contracts WHERE company_id=%s) AS n_ct
+            """, (cid, cid, cid), one=True)
+            if blockers and (blockers["n_prj"] or blockers["n_cc"]
+                             or blockers["n_ct"]):
+                return self.send_json({
+                    "ok": False,
+                    "error": f"该公司还有 {blockers['n_prj']} 个项目、"
+                             f"{blockers['n_cc']} 个联系人、"
+                             f"{blockers['n_ct']} 份合同，不能取消客户身份",
+                }, 409)
+
+        q(conn, "UPDATE companies SET is_client=%s, updated_at=now() WHERE id=%s",
+          (not unpromote, cid))
+        B.audit(conn, actor["id"], actor["username"],
+                "unpromote_client" if unpromote else "promote_client",
+                "company", cid, self.client_ip(), self.ua(),
+                {"is_client": not unpromote})
+        conn.commit()
+        return self.send_json({"ok": True, "company_id": cid,
+                               "is_client": not unpromote})
+
     def api_create_subsidiaries(self, conn, actor, f):
         """批量把推断出的子公司建档并挂到母公司下。
 
@@ -2113,6 +2188,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(render("error.html", user=actor, code=403,
                                          message="无编辑权限"), 403)
         clients = q(conn, """SELECT id, name FROM companies
+                             WHERE is_client
                              ORDER BY name LIMIT 500""")
         return self.send_html(render("project_new.html", user=actor,
                                      nav="project", clients=clients))
@@ -2143,6 +2219,7 @@ class Handler(BaseHTTPRequestHandler):
                        message="只能修改自己负责的项目"), 403)
 
         clients = q(conn, """SELECT id, name FROM companies
+                             WHERE is_client
                              ORDER BY name LIMIT 500""")
         owners = q(conn, """SELECT id, username, display_name FROM users
                             WHERE is_active ORDER BY id""")
@@ -2157,7 +2234,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(render("error.html", user=actor, code=403,
                                          message="无编辑权限"), 403)
         parents = q(conn, """SELECT id, name FROM companies
-                             WHERE parent_id IS NULL
+                             WHERE is_client AND parent_id IS NULL
                              ORDER BY name LIMIT 300""")
         return self.send_html(render("client_new.html", user=actor,
                                      nav="clients", parents=parents,
@@ -2245,18 +2322,20 @@ class Handler(BaseHTTPRequestHandler):
         industries = q(conn, """
             SELECT industry AS label, count(*) AS n
             FROM companies
-            WHERE industry IS NOT NULL AND industry <> ''
+            WHERE is_client
+              AND industry IS NOT NULL AND industry <> ''
             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30
         """)
         # 族谱：母公司 → 子公司
         roots = q(conn, """
             SELECT c.id, c.name, c.short_name, c.industry,
-                   (SELECT count(*) FROM companies x WHERE x.parent_id=c.id) AS n_sub,
+                   (SELECT count(*) FROM companies x
+                    WHERE x.parent_id=c.id AND x.is_client) AS n_sub,
                    (SELECT count(*) FROM projects pr WHERE pr.client_company_id=c.id) AS n_prj,
                    (SELECT count(*) FROM persons p
                     WHERE p.current_company_id=c.id AND p.deleted_at IS NULL) AS n_psn
             FROM companies c
-            WHERE c.parent_id IS NULL
+            WHERE c.is_client AND c.parent_id IS NULL
             ORDER BY n_prj DESC, n_psn DESC, c.name
             LIMIT 100
         """)
@@ -2266,7 +2345,7 @@ class Handler(BaseHTTPRequestHandler):
                    (SELECT count(*) FROM persons p
                     WHERE p.current_company_id=c.id AND p.deleted_at IS NULL) AS n_psn
             FROM companies c
-            WHERE c.parent_id IS NOT NULL
+            WHERE c.is_client AND c.parent_id IS NOT NULL
             ORDER BY c.name
         """)
         sub_map = {}
@@ -2276,9 +2355,10 @@ class Handler(BaseHTTPRequestHandler):
         active = q(conn, """
             SELECT count(DISTINCT c.id) AS n
             FROM companies c JOIN projects pr ON pr.client_company_id=c.id
-            WHERE pr.status='open'
+            WHERE c.is_client AND pr.status='open'
         """, one=True)
-        total = q(conn, "SELECT count(*) n FROM companies", one=True)
+        total = q(conn, "SELECT count(*) n FROM companies WHERE is_client",
+                  one=True)
 
         return {"industries": industries, "roots": roots, "sub_map": sub_map,
                 "n_active": active["n"] if active else 0,
@@ -2394,7 +2474,8 @@ class Handler(BaseHTTPRequestHandler):
     def page_clients(self, conn, actor, g):
         cf = self._client_filter(g)
         kw, industry, active = cf["keyword"], cf["industry"], cf["active"]
-        conds, params = ["1=1"], []
+        # 只认 is_client：候选人任职公司不是客户，混进来会让客户列表失真
+        conds, params = ["c.is_client"], []
         if kw:
             conds.append("c.name ILIKE %s")
             params.append(f"%{kw}%")

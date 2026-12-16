@@ -498,8 +498,16 @@ CREATE TABLE public.companies (
     note text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    industry_id integer
+    industry_id integer,
+    is_client boolean DEFAULT false NOT NULL
 );
+
+
+--
+-- Name: COLUMN companies.is_client; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.companies.is_client IS '是否为签约客户。false=仅为公司档案（候选人任职单位），true=猎头主动录入的客户。客户列表与项目下拉只看 true';
 
 
 --

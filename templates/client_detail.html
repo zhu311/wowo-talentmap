@@ -130,6 +130,15 @@
 }
 .gap-bar .g{flex:1}
 .gap-bar button{flex:none}
+/* 非客户提示条：与 gap-bar 同构，语义不同（信息而非警告） */
+.np-bar{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  background:var(--info-bg);border:1px solid var(--line);border-radius:5px;
+  margin:0 20px 4px;font-size:12.5px;color:var(--t2);line-height:1.6;
+}
+.np-bar .t{flex:1}
+.np-bar .t b{color:var(--t1);font-weight:500}
+.np-bar button{flex:none}
 .ai-note{
   font-size:11px;background:var(--info-bg);color:var(--info);
   border-radius:3px;padding:1px 5px;
@@ -202,6 +211,18 @@
         {% endif %}
       </div>
     </div>
+
+    {# 不是客户时给出转化入口：这家公司可能只是候选人任职单位，
+       真的成了我的客户才需要进客户列表、参与项目。 #}
+    {% if not co.is_client %}
+    <div class="np-bar" id="npBar">
+      <span class="t">这家公司目前只是<b>公司档案</b>，不是你的客户。</span>
+      {% if user.perms.edit %}
+      <button type="button" class="btn btn-sm" onclick="promoteClient()"
+              id="pmBtn">转为我的客户</button>
+      {% endif %}
+    </div>
+    {% endif %}
 
     {# 档案缺项提示：只列真正缺的，不啰嗦 #}
     {% set missing = [] %}
@@ -806,6 +827,25 @@ document.getElementById('ctModal').addEventListener('click', function (e) {
 /* ================= AI 补全 ================= */
 var CID = {{ co.id }};
 var _aiData = null;
+
+/* 转为客户：就地提升 is_client，档案不重复建，候选人履历链接保持有效 */
+function promoteClient(){
+  var btn = document.getElementById('pmBtn');
+  if (!confirm('确定把「{{ co.name|tojson }}」转为你的客户？\n\n' +
+              '转正后它会出现在客户列表和项目下拉里，' +
+              '原有的公司档案与人才履历关联保持不变。')) return;
+  if (btn) { btn.disabled = true; btn.textContent = '处理中…'; }
+  _post('/api/client-promote', {company_id: CID})
+    .then(function (d) {
+      if (d.ok) { location.reload(); return; }
+      if (btn) { btn.disabled = false; btn.textContent = '转为我的客户'; }
+      alert(d.error || '操作失败');
+    })
+    .catch(function () {
+      if (btn) { btn.disabled = false; btn.textContent = '转为我的客户'; }
+      alert('网络错误，请重试');
+    });
+}
 
 function aiEnrich(){
   var btn = document.getElementById('aiBtn');

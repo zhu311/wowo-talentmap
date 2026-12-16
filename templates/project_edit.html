@@ -76,9 +76,9 @@
 
       <div class="row">
         <div class="fld">
-          <label>客户</label>
+          <label>客户<span class="req">*</span></label>
           <select name="client_company_id" id="clientSel">
-            <option value="">— 不改变 / 用下面的新公司名 —</option>
+            <option value="">— 不改变 / 用下面的新客户名 —</option>
             {% for c in clients %}
             <option value="{{ c.id }}" {{ 'selected' if c.id == pr.client_company_id }}>
               {{ c.name }}</option>
@@ -87,8 +87,10 @@
           <div class="hint">当前：{{ pr.client_name or '未指定' }}</div>
         </div>
         <div class="fld">
-          <label>改为新客户（填了就在客户列表里建档）</label>
-          <input name="client_name" placeholder="新公司全称，留空表示不改">
+          <label>改为新客户（填了就在客户列表里新建）</label>
+          <input name="client_name" maxlength="255"
+                 placeholder="新客户全称，留空表示不改">
+          <div class="hint">只需填名称，其余资料可建好后在客户详情页补</div>
         </div>
       </div>
     </div>

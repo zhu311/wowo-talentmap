@@ -63,18 +63,20 @@
 
       <div class="row">
         <div class="fld">
-          <label>客户</label>
+          <label>客户<span class="req">*</span></label>
           <select name="client_company_id" id="clientSel">
             <option value="">— 选择已有客户 —</option>
             {% for c in clients %}
             <option value="{{ c.id }}">{{ c.name }}</option>
             {% endfor %}
           </select>
-          <div class="hint">没有？在下面填新公司名，会自动建档</div>
+          <div class="hint">没有？填右边的新客户名称，会自动建为客户</div>
         </div>
         <div class="fld">
           <label>或新建客户</label>
-          <input name="client_name" placeholder="新公司全称（填了就在客户列表里新建）">
+          <input name="client_name" maxlength="255"
+                 placeholder="新客户全称（填了就在客户列表里新建）">
+          <div class="hint">只需填名称，其余资料可建好后在客户详情页补</div>
         </div>
       </div>
     </div>
@@ -161,11 +163,18 @@ function submitProject(e) {
   var body = {};
   fd.forEach(function (v, k) { body[k] = v; });
 
-  // 客户二选一：选了已有就清掉新公司名，避免后端歧义
+  // 客户二选一：选了已有就清掉新客户名，避免后端歧义
   if (body.client_company_id) body.client_name = '';
 
   if (!body.name || !body.name.trim()) {
     err.textContent = '项目名称不能为空';
+    err.style.display = 'block';
+    return false;
+  }
+
+  // 客户必填：岗位需求方是业务的起点，没有甲方的项目无法推进
+  if (!body.client_company_id && !(body.client_name || '').trim()) {
+    err.textContent = '请选择已有客户，或填写新客户名称';
     err.style.display = 'block';
     return false;
   }

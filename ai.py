@@ -206,8 +206,17 @@ def _norm_company(name):
 # 改 3：任职公司自动建档
 # ============================================================
 
-def ensure_company(conn, actor, name, profile=None, ip=None, ua=None):
+def ensure_company(conn, actor, name, profile=None, ip=None, ua=None,
+                    as_client=False):
     """按公司名取或建 companies 记录；有 profile 时补齐上市代码/规模/营收等。
+
+    as_client 决定这条记录的「身份」：
+      - False（默认）：只是公司档案，来自简历解析的候选人任职单位。
+        绝不能进客户列表，否则客户列表会被候选人老东家污染。
+      - True：猎头主动录入的客户，会出现在客户列表与项目下拉里。
+
+    命中已有记录时，若 as_client=True 且对方还不是客户，就地提升为客户。
+    这覆盖「候选人老东家后来成了我的客户」的情形——档案只有一份，不重复建。
 
     返回 (company_id, created)
     """
@@ -215,23 +224,33 @@ def ensure_company(conn, actor, name, profile=None, ip=None, ua=None):
     if not name:
         return None, False
 
-    row = q(conn, "SELECT id, stock_code, scale, revenue, parent_id, industry "
-                  "FROM companies WHERE name=%s", (name,), one=True)
+    row = q(conn, "SELECT id, stock_code, scale, revenue, parent_id, industry, "
+                  "is_client FROM companies WHERE name=%s", (name,), one=True)
     if row:
         cid = row["id"]
         created = False
+        if as_client and not row["is_client"]:
+            q(conn, "UPDATE companies SET is_client=true, updated_at=now() "
+                    "WHERE id=%s", (cid,))
     else:
         # 归一后模糊匹配，避免「上海万格生物科技有限公司」与「上海万格生物科技」重复建档
         norm = _norm_company(name)
-        row = q(conn, """SELECT id, stock_code, scale, revenue, parent_id, industry
+        row = q(conn, """SELECT id, stock_code, scale, revenue, parent_id, industry,
+                                is_client
                          FROM companies
                          WHERE regexp_replace(name, '[（(][^）)]*[）)]', '', 'g')=%s
                          LIMIT 1""", (norm,), one=True)
         if row:
             cid, created = row["id"], False
+            if as_client and not row["is_client"]:
+                q(conn, "UPDATE companies SET is_client=true, updated_at=now() "
+                        "WHERE id=%s", (cid,))
         else:
-            row = q(conn, "INSERT INTO companies (name, note) VALUES (%s,%s) RETURNING id",
-                    (name, "AI 解析自动建档"), one=True)
+            row = q(conn, """INSERT INTO companies (name, note, is_client)
+                             VALUES (%s,%s,%s) RETURNING id""",
+                    (name,
+                     None if as_client else "AI 解析自动建档",
+                     bool(as_client)), one=True)
             cid, created = row["id"], True
 
     if not profile:
