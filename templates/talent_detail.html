@@ -54,10 +54,14 @@
 .pv.lo{border-bottom-color:var(--risk)}
 
 .pop{
-  display:none;position:absolute;z-index:100;width:300px;
+  /* 用 fixed + JS 算坐标，不能用 absolute 靠 CSS 定位：
+     弹窗在 .col（overflow-y:auto）里面，absolute 会被这个滚动容器裁掉；
+     而它的祖先里也没有 position:relative，基准会退化成整个页面，
+     top:100% 就跑到页面最底部、left:0 跑到最左边——也就是左下角。 */
+  display:none;position:fixed;z-index:200;width:300px;max-width:calc(100vw - 24px);
   background:var(--card);border:1px solid var(--line2);border-radius:6px;
   padding:14px;box-shadow:var(--shadow);font-size:13px;
-  left:0;top:100%;margin-top:6px;
+  box-sizing:border-box;
 }
 .pop.on{display:block}
 .pop .r{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
@@ -541,14 +545,70 @@
 {% block script %}
 {{ T.js() }}
 <script>
+// 溯源弹窗定位：贴着触发元素展开，并保证不超出视口。
+// 触发元素是 .pv，弹窗是它的兄弟节点；用 fixed + 视口坐标，
+// 避开 .col 的 overflow 裁剪和「没有 relative 祖先」导致的基准退化。
+function placePop(el, trigger){
+  var r = trigger.getBoundingClientRect();
+  var vw = window.innerWidth, vh = window.innerHeight;
+  var GAP = 6, EDGE = 12;
+
+  // 先显示出来才能量到真实尺寸
+  el.style.left = '0px';
+  el.style.top = '0px';
+  var w = el.offsetWidth, h = el.offsetHeight;
+
+  // 默认在触发元素下方、左对齐；下方放不下就翻到上方
+  var top = r.bottom + GAP;
+  if(top + h > vh - EDGE && r.top - GAP - h > EDGE){
+    top = r.top - GAP - h;
+  }
+  // 上下都放不下（弹窗比视口还高）：顶部对齐并留边距
+  if(top < EDGE) top = EDGE;
+  if(top + h > vh - EDGE) top = Math.max(EDGE, vh - EDGE - h);
+
+  // 水平方向夹在视口内，优先跟触发元素左对齐
+  var left = r.left;
+  if(left + w > vw - EDGE) left = vw - EDGE - w;
+  if(left < EDGE) left = EDGE;
+
+  el.style.left = Math.round(left) + 'px';
+  el.style.top = Math.round(top) + 'px';
+}
+
 function pop(id, ev){
   ev.stopPropagation();
+  var el = document.getElementById(id);
+  var wasOn = el.classList.contains('on');
   document.querySelectorAll('.pop.on').forEach(function(x){
-    if(x.id !== id) x.classList.remove('on');
+    x.classList.remove('on');
   });
-  document.getElementById(id).classList.toggle('on');
+  if(wasOn) return;  // 再点一次收起
+  el.classList.add('on');
+  el._trigger = ev.currentTarget;
+  placePop(el, ev.currentTarget);
 }
-document.addEventListener('click', function(){
+
+// 滚动或改窗口大小时，弹窗跟着触发元素走；跟不上的直接收起，
+// 免得留一个指向错位的浮层。
+function trackPops(){
+  document.querySelectorAll('.pop.on').forEach(function(el){
+    var t = el._trigger;
+    if(!t || !document.body.contains(t)){ el.classList.remove('on'); return; }
+    var r = t.getBoundingClientRect();
+    if(r.bottom < 0 || r.top > window.innerHeight){
+      el.classList.remove('on');
+      return;
+    }
+    placePop(el, t);
+  });
+}
+window.addEventListener('scroll', trackPops, true);
+window.addEventListener('resize', trackPops);
+
+// 点弹窗内部不该把它关掉：里面有点击按钮，误关会让「核实无误」点了个寂寞。
+document.addEventListener('click', function(ev){
+  if(ev.target.closest && ev.target.closest('.pop')) return;
   document.querySelectorAll('.pop.on').forEach(function(x){x.classList.remove('on');});
 });
 
