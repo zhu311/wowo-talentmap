@@ -3,8 +3,33 @@
 {% block head %}
 <link rel="stylesheet" href="{{ U }}/static/mind-elixir.css">
 <style>
+/* ---------- 页头 ---------- */
+.map-top{
+  background:var(--card);border-bottom:1px solid var(--line);
+  padding:12px 24px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;
+}
+.map-top h1{font-size:15px;font-weight:500}
+.vtabs{display:flex;gap:2px;background:var(--bg);padding:2px;border-radius:5px;
+  border:1px solid var(--line)}
+.vtabs a{
+  padding:5px 13px;font-size:12.5px;color:var(--t2);border-radius:4px;
+  text-decoration:none;white-space:nowrap;
+}
+.vtabs a:hover{color:var(--t1);text-decoration:none}
+.vtabs a.on{background:var(--card);color:var(--t1);font-weight:500;
+  box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.spacer{flex:1}
+
+/* 强度筛选。做成链接而不是下拉：只有三档，点一下就切换更快，
+   也不会在切视图时丢掉当前状态（参数在 URL 里）。 */
+.minbar{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t3)}
+.minbar a{padding:3px 9px;border:1px solid var(--line);border-radius:4px;
+  color:var(--t2);text-decoration:none}
+.minbar a.on{background:var(--t1);border-color:var(--t1);color:var(--on-solid)}
+
+/* ---------- 脑图视图 ---------- */
 .map-wrap{
-  position:relative;height:calc(100vh - 52px);background:var(--bg);
+  position:relative;height:calc(100vh - 105px);background:var(--bg);
   border-top:1px solid var(--line);
 }
 #map{width:100%;height:100%}
@@ -33,46 +58,193 @@
 }
 .empty-state{
   display:flex;flex-direction:column;align-items:center;justify-content:center;
-  height:100%;gap:8px;color:var(--t3);font-size:13px;
+  height:100%;gap:8px;color:var(--t3);font-size:13px;text-align:center;
+  padding:0 24px;
 }
 .empty-state strong{font-size:15px;color:var(--t1);font-weight:500}
+.empty-state .why{max-width:540px;line-height:1.9;margin-top:4px}
+.empty-state .why b{color:var(--t2);font-weight:500}
 
 /* 覆盖脑图默认字体，与站点一致 */
 me-tpc{
   font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif !important;
 }
+
+/* ---------- 关系图视图 ---------- */
+.gwrap{
+  height:calc(100vh - 105px);overflow:auto;background:var(--bg);
+  padding:16px 24px;
+}
+/* 图小的时候（比如只有 3 家公司）贴左上角会显得又小又空，
+   让它居中；图大了照常从左上开始，滚动看。 */
+#graph-holder{display:flex;justify-content:center}
+.gwrap svg{display:block}
+.gnode{cursor:pointer}
+.gnode:hover .gcircle{filter:brightness(1.12)}
+.gcircle{transition:filter .12s ease}
+.glabel{font-size:11.5px;fill:var(--t1);text-anchor:middle;
+  pointer-events:none;user-select:none}
+.gbox{fill:none;stroke:var(--line);stroke-dasharray:3 4}
+.gtitle{font-size:11.5px;fill:var(--t2);font-weight:500}
+.gedge{stroke-linecap:round;fill:none}
+.gedge-label{font-size:9.5px;fill:var(--t3);text-anchor:middle;
+  pointer-events:none;font-family:var(--mono)}
+.gdiff{background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:10px 13px;font-size:11.5px;color:var(--t2);
+  box-shadow:var(--shadow);max-width:660px;line-height:1.9;margin-bottom:14px}
+.gdiff b{color:var(--t1);font-weight:500}
+.gdiff .li{display:flex;align-items:center;gap:7px}
+.gdiff .ln{width:16px;height:0;border-top-width:2px;border-top-style:solid;flex:none}
 </style>
 {% endblock %}
 
 {% block body %}
-<div class="map-wrap">
-  <div class="map-bar">
-    <h3>人才分布</h3>
-    <div class="stat"><span>在库人才</span><b>{{ stats.people }}</b></div>
-    <div class="stat"><span>覆盖公司</span><b>{{ stats.companies }}</b></div>
-    <div class="stat"><span>公司总数</span><b>{{ stats.total_companies }}</b></div>
-    <div class="sep"></div>
-    <div class="legend">
-      <div class="it"><span class="dot hi"></span>现职位置信度 ≥ 0.8</div>
-      <div class="it"><span class="dot mid"></span>0.5 – 0.8</div>
-      <div class="it"><span class="dot lo"></span>&lt; 0.5 需核实</div>
-      <div class="it"><span class="dot none"></span>无溯源记录</div>
-    </div>
+{# 视图切换。全部用链接，参数放 URL，这样能收藏、能后退，
+   也不会因为 JS 没加载就点不动。 #}
+<div class="map-top">
+  <h1>Mapping</h1>
+  <div class="vtabs">
+    <a href="{{ U }}/mapping?view=tree&min={{ min_strength }}"
+       class="{{ 'on' if view=='tree' }}">公司族谱</a>
+    <a href="{{ U }}/mapping?view=teammates&min={{ min_strength }}"
+       class="{{ 'on' if view=='teammates' }}">共事网络</a>
+    <a href="{{ U }}/mapping?view=peers&min={{ min_strength }}"
+       class="{{ 'on' if view=='peers' }}">竞争格局</a>
+    <a href="{{ U }}/mapping?view=flows&min={{ min_strength }}"
+       class="{{ 'on' if view=='flows' }}">人才流动</a>
   </div>
-
-  {% if tree.children %}
-  <div id="map"></div>
-  <div class="map-hint">滚轮缩放 · 拖拽平移 · 点节点折叠 · 双击人才打开详情</div>
-  {% else %}
-  <div class="empty-state">
-    <strong>还没有可用于 Mapping 的数据</strong>
-    <span>公司节点需至少关联 1 名在库人才才会出现在图中。</span>
-    <a href="{{ U }}/talent/new" style="margin-top:8px">去新增人才 →</a>
+  <div class="spacer"></div>
+  {% if view != 'tree' %}
+  <div class="minbar">
+    <span>强度</span>
+    {% for k, label in [('weak','全部'), ('medium','中以上'), ('strong','仅强')] %}
+    <a href="{{ U }}/mapping?view={{ view }}&min={{ k }}"
+       class="{{ 'on' if min_strength==k }}">{{ label }}</a>
+    {% endfor %}
   </div>
   {% endif %}
 </div>
 
-<script id="tree-data" type="application/json">{{ tree|tojson }}</script>
+{% if rel_err %}
+{# 关系算不出来时把原因摆在最上面。藏起来的话顾问会以为「库里就是没关系」，
+   这个误判比报错本身严重得多。 #}
+<div class="alert alert-risk" style="margin:16px 24px 0">
+  关系计算失败，当前只显示公司族谱。<br>
+  <span class="mono s12">{{ rel_err }}</span>
+</div>
+{% endif %}
+
+{% if view == 'tree' %}
+  {# ---------------- 公司族谱（脑图） ---------------- #}
+  <div class="map-wrap">
+    <div class="map-bar">
+      <h3>人才分布</h3>
+      <div class="stat"><span>在库人才</span><b>{{ stats.people }}</b></div>
+      <div class="stat"><span>覆盖公司</span><b>{{ stats.companies }}</b></div>
+      <div class="stat"><span>公司总数</span><b>{{ stats.total_companies }}</b></div>
+      <div class="sep"></div>
+      <div class="legend">
+        <div class="it"><span class="dot hi"></span>现职位置信度 ≥ 0.8</div>
+        <div class="it"><span class="dot mid"></span>0.5 – 0.8</div>
+        <div class="it"><span class="dot lo"></span>&lt; 0.5 需核实</div>
+        <div class="it"><span class="dot none"></span>无溯源记录</div>
+      </div>
+    </div>
+
+    {% if tree and tree.children %}
+    <div id="map"></div>
+    {# 提示文字说清「现任」和「历史」的区别：节点上的括号数字常被误读成
+       总人数，实际是「几个还在这儿 / 几个曾经在这儿」。 #}
+    <div class="map-hint">
+      滚轮缩放 · 拖拽平移 · 点节点折叠 · 单击公司/人才打开详情　｜　
+      节点标注「现任 / 历史」：历史人数来自履历，含已离职
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <strong>还没有可用于 Mapping 的数据</strong>
+      <span>公司节点需至少关联 1 段履历才会出现在图中。</span>
+      <a href="{{ U }}/talent/new" style="margin-top:8px">去新增人才 →</a>
+    </div>
+    {% endif %}
+  </div>
+
+{% else %}
+  {# ---------------- 关系图（SVG） ---------------- #}
+  <div class="gwrap">
+    {% if graph and graph.nodes %}
+      <div class="gdiff">
+        {% if view == 'teammates' %}
+        <b>共事网络</b>　两人在同一家公司任职过，边上的数字是重叠月数。
+        同期同部门算强，同期 ≥3 个月算中，时间不重叠算弱（前同事）。
+        <div style="margin-top:6px;color:var(--t3)">
+          共事只代表「有共事可能」，不代表认识——一个在上海做销售、
+          一个在北京做研发，三年没打过照面很正常。强度分档交给顾问判断。
+        </div>
+        {% elif view == 'peers' %}
+        <b>竞争格局</b>　按公司聚合，边上的数字是有多少人的履历横跨这两家。
+        <div class="li" style="margin-top:6px">
+          <span class="ln" style="border-top-color:var(--risk)"></span>
+          互为竞争对手（人工确认过，最可信）
+        </div>
+        <div class="li">
+          <span class="ln" style="border-top-color:var(--ok)"></span>
+          同一细分赛道（真抢单）
+        </div>
+        <div class="li">
+          <span class="ln" style="border-top-color:var(--line2)"></span>
+          同一二级行业但赛道不同（只说明在大行业里）
+        </div>
+        {% else %}
+        <b>人才流动</b>　同一个人相邻两段履历的公司变更，聚合后就是
+        「谁在给我们供人」。边上数字是人数。
+        <div style="margin-top:6px;color:var(--t3)">
+          这个信号比「是不是竞对」更直接：竞对只说明外面有对手，
+          流动才说明人真的在往哪个方向走。
+        </div>
+        {% endif %}
+      </div>
+      <div id="graph-holder"></div>
+    {% else %}
+    <div class="empty-state">
+      <strong>
+        {% if view == 'teammates' %}还没有共事关系
+        {% elif view == 'peers' %}还没有同行关系
+        {% else %}还没有人才流动{% endif %}
+      </strong>
+      <div class="why">
+        {% if view == 'teammates' %}
+        共事关系需要<b>两个人任职过同一家公司</b>。
+        当前库里还没有任何两人的履历落在同一家公司上，所以算不出来——
+        这不是功能坏了，是履历还不够多。继续录人，这条线会自己长出来。
+        {% elif view == 'peers' %}
+        同行关系需要<b>两个人的公司分属同一细分赛道或互为竞争对手</b>。
+        公司没挂赛道、也没建竞对档案，这里就什么都画不出来。
+        {% else %}
+        人才流动需要<b>同一个人有两段以上不同公司的履历</b>。
+        {% endif %}
+      </div>
+      {% if view == 'peers' %}
+      <a href="{{ U }}/company-profiles" style="margin-top:10px">
+        去补公司赛道与竞争对手 →
+      </a>
+      {% elif view == 'teammates' %}
+      <a href="{{ U }}/talent/new" style="margin-top:10px">去录入更多人才 →</a>
+      {% endif %}
+      {% if min_strength != 'weak' %}
+      <div class="s12 t3" style="margin-top:10px">
+        当前只显示「{{ {'medium':'中以上','strong':'仅强'}[min_strength] }}」的关系，
+        <a href="{{ U }}/mapping?view={{ view }}&min=weak">看全部</a>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+{% endif %}
+
+{# 数据都用 JSON 塞进 script，避免在 JS 里拼 Jinja 表达式。
+   关系图的坐标已经在服务端算好，前端只负责画。 #}
+{% if view == 'tree' %}
+<script id="tree-data" type="application/json">{{ (tree or {})|tojson }}</script>
 <script src="{{ U }}/static/mind-elixir.js"></script>
 <script>
 (function () {
@@ -81,6 +253,7 @@ me-tpc{
   if (!holder || !el) return;
 
   var src = JSON.parse(holder.textContent);
+  if (!src || !src.children) return;
 
   // 颜色一律现取 CSS 变量，不写死。
   // 脑图画在 canvas 上，CSS 变量变了它不会自己重绘，
@@ -125,8 +298,9 @@ me-tpc{
       };
     }
 
-    // 保留业务字段，双击跳转与 tooltip 会用到
+    // 保留业务字段，跳转与 tooltip 会用到
     node.personId = n.personId || null;
+    node.companyId = n.companyId || null;
     node.conf = n.conf || null;
     node.fullName = n.fullName || null;
     node.industry = n.industry || null;
@@ -196,12 +370,16 @@ me-tpc{
   // 顶栏切主题后重建，否则脑图还是旧配色，深浅混在一起
   document.addEventListener('tm:themechange', function () { render(true); });
 
-  // nodeObj 直接挂在 DOM 上，不用再按 id 反查
-  el.addEventListener('dblclick', function (ev) {
+  // 公司节点跳深度档案，人才节点跳详情。
+  // 用单击而不是双击：双击在脑图里已经绑了折叠，抢了会有冲突。
+  el.addEventListener('click', function (ev) {
     var tpc = ev.target.closest ? ev.target.closest('me-tpc') : null;
     if (!tpc || !tpc.nodeObj) return;
-    var pid = tpc.nodeObj.personId;
-    if (pid) window.location.href = '{{ U }}/talent/' + pid;
+    var o = tpc.nodeObj;
+    if (o.personId) window.location.href = '{{ U }}/talent/' + o.personId;
+    else if (o.companyId) {
+      window.location.href = '{{ U }}/company-profiles/' + o.companyId;
+    }
   });
 
   // 公司节点 hover 显示全称，方便短名歧义时辨认
@@ -215,4 +393,154 @@ me-tpc{
   });
 })();
 </script>
+{% else %}
+<script id="graph-data" type="application/json">{{ (graph or {})|tojson }}</script>
+<script>
+(function () {
+  var holder = document.getElementById('graph-data');
+  var host = document.getElementById('graph-holder');
+  if (!holder || !host) return;
+
+  var g = JSON.parse(holder.textContent);
+  if (!g || !g.nodes || !g.nodes.length) return;
+
+  var NS = 'http://www.w3.org/2000/svg';
+
+  function cssVar(n) {
+    return getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  }
+
+  function el(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) {
+      if (attrs.hasOwnProperty(k)) e.setAttribute(k, attrs[k]);
+    }
+    return e;
+  }
+
+  // 强度 → 线宽。强关系线粗一点，但都不超过 2.4px：
+  // 关系图线条一粗就糊，看不出走向。
+  function strokeW(s) {
+    return s === 'strong' ? 2.4 : s === 'medium' ? 1.6 : 1;
+  }
+
+  // 关系类型 → 颜色。只用语义色，不引入新色板；
+  // 深浅主题各取一次，主题切换时整图重画。
+  function strokeC(kind) {
+    if (kind === 'rival') return cssVar('--risk');
+    if (kind === 'same_segment') return cssVar('--ok');
+    if (kind === 'same_industry') return cssVar('--line2');
+    if (kind === 'teammate') return cssVar('--info');
+    if (kind === 'flow') return cssVar('--warn');
+    return cssVar('--line2');
+  }
+
+  function nodeFill(n) {
+    return n.kind === 'company' ? cssVar('--warn-bg') : cssVar('--card');
+  }
+  function nodeStroke(n) {
+    return n.kind === 'company' ? cssVar('--warn') : cssVar('--line2');
+  }
+
+  function draw() {
+    // 清空重画：主题切换要换一遍颜色，增量改属性比直接重画更啰嗦
+    while (host.firstChild) host.removeChild(host.firstChild);
+
+    var svg = el('svg', {
+      width: g.width, height: g.height,
+      viewBox: '0 0 ' + g.width + ' ' + g.height,
+      // 图比容器小时按原尺寸显示，比容器大时按容器宽等比缩小，
+      // 让人先看到全貌而不是只看到左上角几个点。
+      style: 'max-width:100%;height:auto'
+    });
+
+    // 组框画在最底层，不然会盖住节点
+    (g.groups || []).forEach(function (gr) {
+      svg.appendChild(el('rect', {
+        x: gr.x, y: gr.y, width: gr.w, height: gr.h,
+        rx: 8, class: 'gbox'
+      }));
+      var t = el('text', { x: gr.x + 10, y: gr.y + 15, class: 'gtitle' });
+      t.textContent = gr.name + '（' + gr.count + '）';
+      svg.appendChild(t);
+    });
+
+    // 边
+    (g.edges || []).forEach(function (e) {
+      var line = el('line', {
+        x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2,
+        stroke: strokeC(e.kind),
+        'stroke-width': strokeW(e.strength),
+        'stroke-opacity': e.strength === 'weak' ? 0.55 : 0.9,
+        class: 'gedge'
+      });
+      if (e.title) {
+        var ti = el('title');
+        ti.textContent = e.title;
+        line.appendChild(ti);
+      }
+      svg.appendChild(line);
+
+      // 边上的数字放在中点，稍微往上偏移，避免压在线上
+      if (e.label) {
+        var mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2;
+        var lt = el('text', { x: mx, y: my - 3, class: 'gedge-label' });
+        lt.textContent = e.label;
+        svg.appendChild(lt);
+      }
+    });
+
+    // 节点
+    (g.nodes || []).forEach(function (n) {
+      var grp = el('g', { class: 'gnode', 'data-link': n.link || '' });
+
+      var c = el('circle', {
+        cx: n.x, cy: n.y, r: n.r,
+        fill: nodeFill(n), stroke: nodeStroke(n), 'stroke-width': 1.5,
+        class: 'gcircle'
+      });
+      if (n.sub) {
+        var ti = el('title');
+        ti.textContent = n.label + '\n' + n.sub;
+        c.appendChild(ti);
+      }
+      grp.appendChild(c);
+
+      // 圆里放前两字：全靠圆外标签的话，圆内大面积空着很怪；
+      // 放缩写能让人在缩小时也大致认出是谁。
+      var ini = el('text', {
+        x: n.x, y: n.y + 4, class: 'glabel',
+        style: 'font-size:13px;font-weight:500'
+      });
+      ini.textContent = (n.label || '?').slice(0, 2);
+      grp.appendChild(ini);
+
+      // 圆下方放全名。超过 7 个字截断，靠 title 看全称。
+      var lab = el('text', { x: n.x, y: n.y + n.r + 13, class: 'glabel' });
+      var txt = n.label || '';
+      lab.textContent = txt.length > 7 ? txt.slice(0, 6) + '…' : txt;
+      grp.appendChild(lab);
+
+      svg.appendChild(grp);
+    });
+
+    host.appendChild(svg);
+  }
+
+  draw();
+
+  // 主题切换重画。SVG 里颜色写在属性上，CSS 变量变了不会自己跟。
+  document.addEventListener('tm:themechange', function () { draw(); });
+
+  // 点节点跳转。链接由服务端拼好（公司档案 / 人才详情），
+  // 前端不判断业务类型，类型判断只留一处。
+  host.addEventListener('click', function (ev) {
+    var g2 = ev.target.closest ? ev.target.closest('.gnode') : null;
+    if (!g2) return;
+    var href = g2.getAttribute('data-link');
+    if (href) window.location.href = href;
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

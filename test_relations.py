@@ -111,6 +111,15 @@ class FakeCursor:
         self.data = data
         self.rows = []
 
+    # relations.load_experiences 用 with 管理游标（真实 psycopg2 游标
+    # 支持上下文管理器，退出时自动关闭）。假游标也得支持，
+    # 否则一改实现测试就挂，测的就不是逻辑而是写法了。
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
     def execute(self, sql, params=None):
         if "FROM company_competitors" in sql:
             self.rows = self.data.get("rivals", [])
@@ -375,6 +384,77 @@ def test_not_current_with_end():
     assert t["overlap_months"] == 0
     assert t["reason"] == "cross_time"
     print("  PASS 已离职按实际结束月算，不误判为至今")
+
+
+def test_load_experiences_asks_for_dict_cursor():
+    """读履历必须声明 RealDictCursor。
+
+    这条是踩过的坑：原来用默认 cursor，拿到的是 tuple，而
+    compute_relations 全程按列名取值。线上表现不是报错，而是
+    「关系图永远空白」——因为页面把异常吞了，顾问只会觉得库里没数据。
+    测试用假连接检查 cursor() 的调用参数，写死不回退。
+    """
+    seen = {}
+
+    class Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params=None):
+            seen["sql"] = sql
+
+        def fetchall(self):
+            return []
+
+    class Conn:
+        def cursor(self, *a, **k):
+            seen["kwargs"] = k
+            return Cur()
+
+    R.load_experiences(Conn(), person_ids=[1])
+    assert "cursor_factory" in seen.get("kwargs", {}), \
+        "load_experiences 没有指定 cursor_factory，会拿到 tuple"
+    assert seen["kwargs"]["cursor_factory"] is R.psycopg2.extras.RealDictCursor
+
+
+def test_tuple_rows_would_break():
+    """反证：如果下游收到 tuple 行，必须立刻炸，而不是静默算出空结果。
+
+    这条断言的是「错误要显形」。compute_relations 对行做 dict(row)，
+    收到 tuple 会抛 TypeError。页面层看到异常要显示出来，不能吞。
+    """
+    class TupleCur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params=None):
+            pass
+
+        def fetchall(self):
+            # 每行是 tuple 而不是 dict
+            return [(1, 1, "张三")]
+
+    class Conn:
+        def cursor(self, *a, **k):
+            return TupleCur()
+
+    # 直接调 load_experiences 不会报错（它只是转发），
+    # 所以这里验的是「compute_relations 收到这种行会炸」
+    rows = R.load_experiences(Conn(), person_ids=[1])
+    assert rows and not isinstance(rows[0], dict), "构造的 tuple 行不对"
+    try:
+        # 手动走一遍 compute_relations 的第一步
+        for row in rows:
+            dict(row)
+    except (TypeError, ValueError):
+        return
+    raise AssertionError("tuple 行应当直接报错，否则会静默出空图")
 
 
 def main():

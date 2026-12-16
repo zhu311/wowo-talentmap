@@ -41,6 +41,8 @@
 import re
 from collections import defaultdict
 
+import psycopg2.extras
+
 # ---------- 时间处理 ----------
 
 def parse_ym(s, fallback_now=True, now_ym=None):
@@ -155,11 +157,13 @@ def load_experiences(conn, person_ids=None, company_ids=None):
         WHERE {' AND '.join(where)}
         ORDER BY e.person_id, e.start_ym
     """
-    cur = conn.cursor()
-    cur.execute(sql, params)
-    rows = cur.fetchall()
-    cur.close()
-    return rows
+    # 必须用 RealDictCursor：compute_relations 是按列名取值的（e["start_ym"]、
+    # e["segment_id"]…）。用默认 cursor 拿到的是 tuple，下游 dict(row) 会抛
+    # TypeError。这个错误以前被页面层的 try/except 吞掉，表现成「关系图永远是
+    # 空的」，比报错更难发现——所以在这里一次说清。
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
 
 
 def _now_ym():

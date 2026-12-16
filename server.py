@@ -78,6 +78,20 @@ def _mask_key(k):
 # 所以这里不做 try/except——引擎本身必须可导入，否则整个匹配能力消失。
 import match_engine as M
 
+# 关系计算层与图谱布局。都是纯逻辑模块，不依赖数据库连接之外的东西。
+import relations
+import graph_layout
+
+# 关系类型的显示名。放在模块级而不是模板里：模型和模板都要用，
+# 而且改文案时能一次改全，不会出现「这边叫同行、那边叫竞争」。
+_STRENGTH_CN = {"strong": "强", "medium": "中", "weak": "弱"}
+_STRENGTH_ORDER = {"strong": 3, "medium": 2, "weak": 1}
+_REL_CN = {
+    "rival": "互为竞争对手",
+    "same_segment": "同一细分赛道",
+    "same_industry": "同一二级行业",
+}
+
 # PDF 导出依赖 weasyprint；缺库时降级为 503，不影响其他页面
 try:
     import report
@@ -3102,26 +3116,113 @@ class Handler(BaseHTTPRequestHandler):
                                      back_qs=self._back_qs(g)))
 
     # ---------- 页面：Mapping ----------
-    def page_mapping(self, conn, actor, g):
-        """Mapping：公司族谱 + 人才分布，前端用 mind-elixir 渲染。
+    #
+    # 四个视图共用一份关系计算结果，只是取不同的子集来画：
+    #   tree       公司族谱（脑图）——「这家公司我认识谁」，最常看的
+    #   teammates  共事网络——两人在同一家公司的时间重叠，能相互印证
+    #   peers      竞争格局——人在对手公司之间怎么分布，扫赛道用
+    #   flows      人才流动——谁给谁供人，招聘最有用的那个信号
+    #
+    # 为什么不合成一张大图：四种关系叠在一起，边数一多就分不清哪条是共事
+    # 哪条是竞对。分开看，每张图只回答一个问题。
+    MAP_VIEWS = ("tree", "teammates", "peers", "flows")
 
-        数据形态刻意做成「公司为父节点、人才为子节点」两层，
-        因为顾问看 Mapping 的真实动机是「这家公司我认识谁」，
-        而不是看组织架构图。公司下的子节点再按当前职位分组会让树过深，
-        所以直接平铺到人，人节点上带置信度色点。
+    def _map_people_scope(self, conn, actor):
+        """按数据可见范围筛出可参与计算的 person_id。
+
+        返回 None 表示不限制（管理员）。返回 [] 表示一个人都看不到，
+        调用方要据此直接给空图。这里不能把 [] 当成「不限制」传下去——
+        relations.compute_relations 把 person_ids=None 理解为全库，
+        传空列表则是「指定了 0 个人」，两者语义相反，搞混就是越权。
         """
-        # 公司 + 在库人数
+        clause, params = B._data_scope_clause(actor)
+        if not clause:
+            return None
+        rows = q(conn, "SELECT p.id FROM persons p "
+                       "WHERE p.deleted_at IS NULL AND p.merged_into IS NULL "
+                       "AND " + clause, params)
+        return [r["id"] for r in (rows or [])]
+
+    MAP_VIEWS = ("tree", "teammates", "peers", "flows")
+
+    def page_mapping(self, conn, actor, g):
+        """Mapping：公司族谱 + 三种关系视图。"""
+        view = (g.get("view") or "tree").strip()
+        if view not in self.MAP_VIEWS:
+            view = "tree"
+        min_strength = (g.get("min") or "weak").strip()
+        if min_strength not in ("weak", "medium", "strong"):
+            min_strength = "weak"
+
+        # 关系只在一个范围里算。全库算在千人以上就是百万对，而且图也没法看。
+        vis = self._map_people_scope(conn, actor)
+        # 一个人都看不到：不传给 compute_relations，直接给空图。
+        # 传 None 会被理解成「不限制」，等于把全库的人都算进来。
+        blocked = (vis == [])
+
+        rel = None
+        rel_err = ""
+        if not blocked:
+            try:
+                rel = relations.compute_relations(
+                    conn,
+                    person_ids=vis,
+                    min_strength=min_strength,
+                )
+            except Exception as e:
+                # 关系算不出来不该让整个页面 500。
+                # 顾问打开 Mapping 是要看分布，不是来调 bug 的；
+                # 把错误显示在页面上，其余部分照常可用。
+                rel_err = f"{type(e).__name__}: {e}"
+
+        stats = {"people": 0, "companies": 0, "teammates": 0,
+                 "peers": 0, "flows": 0}
+        graph = None
+        tree = None
+
+        if view == "tree":
+            tree, stats = self._map_tree(conn, actor, g)
+        elif rel:
+            stats = rel["stats"]
+            graph = self._map_graph(conn, view, rel, min_strength)
+
+        return self.send_html(render(
+            "mapping.html", user=actor, nav="mapping",
+            view=view, min_strength=min_strength,
+            tree=tree, graph=graph, stats=stats,
+            rel_err=rel_err, views=self.MAP_VIEWS,
+            q=g.get("q") or "", tag=g.get("tag") or "",
+        ))
+
+    def _map_tree(self, conn, actor, g):
+        """公司族谱：公司为父节点、人才为子节点。
+
+        额外带两个人数：
+          people  现任（current_company_id 指向它）
+          alumni  历史（在这家公司任职过，含已离职）
+
+        只显示现任人数会严重低估一家公司在我们库里的分量：一家公司
+        现任 1 人、历史 8 人，说明这里是我们的人才源，但图上只有 1 个点，
+        顾问根本不会去点它。历史人数才是 Mapping 该给的信号。
+        """
         companies = q(conn, """
-            SELECT c.id, c.name, c.short_name, c.parent_id, c.industry, c.scale,
+            SELECT c.id, c.name, c.short_name, c.industry, c.segment_id,
+                   s.name AS segment_name,
                    (SELECT count(*) FROM persons p
-                    WHERE p.current_company_id=c.id AND p.deleted_at IS NULL) AS people
+                    WHERE p.current_company_id=c.id AND p.deleted_at IS NULL
+                      AND p.merged_into IS NULL) AS people,
+                   (SELECT count(DISTINCT e.person_id)
+                      FROM person_experiences e
+                      JOIN persons p2 ON p2.id = e.person_id
+                     WHERE e.company_id=c.id AND p2.deleted_at IS NULL
+                       AND p2.merged_into IS NULL) AS alumni
             FROM companies c
-            ORDER BY c.parent_id NULLS FIRST, c.id
+            LEFT JOIN market_segments s ON s.id = c.segment_id
+            ORDER BY c.industry NULLS LAST, c.id
             LIMIT 300
         """)
-        company_ids = [c["id"] for c in companies]
 
-        # 人才：一次查完，按公司分组。带当前职位与最高溯源置信度。
+        company_ids = [c["id"] for c in companies]
         people = q(conn, """
             SELECT p.id, p.name, p.current_company_id, p.current_title,
                    p.city, p.job_status,
@@ -3142,16 +3243,18 @@ class Handler(BaseHTTPRequestHandler):
                 "title": p["current_title"] or "",
                 "city": p["city"] or "",
                 "status": p["job_status"] or "",
-                # 置信度分档，前端据此上色
                 "conf": ("hi" if (p["title_conf"] or 0) >= 0.8
                          else "mid" if (p["title_conf"] or 0) >= 0.5
                          else "lo" if p["title_conf"] is not None else "none"),
             })
 
-        # 组装 mind-elixir 需要的树：{id, topic, children[], ...}
         nodes = []
         for c in companies:
             kids = by_company.get(c["id"], [])
+            alumni = c["alumni"] or 0
+            # 既没有现任也没有历史履历的公司进图就是空壳，直接跳过
+            if not kids and not alumni:
+                continue
             children = [{
                 "id": f"p-{k['id']}",
                 "topic": k["name"] + (f"　{k['title']}" if k["title"] else ""),
@@ -3159,30 +3262,152 @@ class Handler(BaseHTTPRequestHandler):
                 "personId": k["id"],
                 "city": k["city"],
             } for k in kids]
-            if children:
-                nodes.append({
-                    "id": f"c-{c['id']}",
-                    "topic": c["short_name"] or c["name"],
-                    "fullName": c["name"],
-                    "industry": c["industry"] or "",
-                    "count": len(children),
-                    "children": children,
-                })
+            label = c["short_name"] or c["name"]
+            n_now, n_all = len(children), max(alumni, len(children))
+            # 差额就是「履历里有、但人已经走了」的人数，直接标在节点上
+            if n_all > n_now:
+                label += f"（{n_now} 现任 / {n_all} 历史）"
+            nodes.append({
+                "id": f"c-{c['id']}",
+                "topic": label,
+                "fullName": c["name"],
+                "industry": c["segment_name"] or c["industry"] or "",
+                "companyId": c["id"],
+                "count": n_now,
+                "alumni": n_all,
+                "children": children,
+            })
 
-        # 有人的公司才进图；否则 Mapping 会全是空壳节点
         root = {
             "id": "root",
             "topic": f"人才地图（{len(people)} 人 / {len(nodes)} 家公司）",
             "children": nodes,
         }
-
-        stats = {
+        return root, {
             "people": len(people),
             "companies": len(nodes),
             "total_companies": len(companies),
         }
-        return self.send_html(render("mapping.html", user=actor, nav="mapping",
-                                     tree=root, stats=stats))
+
+    def _map_graph(self, conn, view, rel, min_strength):
+        """把关系结果转成布局层要的节点 + 边。"""
+        people = rel["people"]
+        companies = rel["companies"]
+
+        def pnode(pid):
+            p = people.get(pid) or {}
+            cid = p.get("current_company_id")
+            co = companies.get(cid) or {}
+            # 人按「现在所在公司」分组，没有现任就按最近一段履历的公司
+            group = co.get("short_name") or co.get("name") or "在职公司不明"
+            return {
+                "id": f"p{pid}",
+                "label": p.get("name") or f"#{pid}",
+                "sub": (co.get("name") or "") +
+                       (f" · {co.get('segment_name')}" if co.get("segment_name") else ""),
+                "kind": "person",
+                "group": group,
+                "link": f"{PREFIX}/talent/{pid}",
+            }
+
+        def cnode(cid):
+            c = companies.get(cid) or {}
+            name = c.get("name") or f"#{cid}"
+            short = c.get("short_name")
+            return {
+                "id": f"c{cid}",
+                "label": short or name,
+                # 没有简称时 label 就是全名，sub 再放一遍会让 tooltip
+                # 出现「万格 | 万格」这种重复，看着像 bug。这时 sub 换成
+                # 行业信息，反而更有用。
+                "sub": name if (short and short != name) else "",
+                "kind": "company",
+                "group": c.get("segment_name") or c.get("industry_name") or "行业不明",
+                "link": f"{PREFIX}/company-profiles/{cid}",
+            }
+
+        nodes, edges = [], []
+
+        if view == "teammates":
+            seen = set()
+            for t in rel["teammates"]:
+                for pid in (t["a"], t["b"]):
+                    if pid not in seen:
+                        seen.add(pid)
+                        nodes.append(pnode(pid))
+                edges.append({
+                    "a": f"p{t['a']}", "b": f"p{t['b']}",
+                    "kind": "teammate", "strength": t["strength"],
+                    "label": str(t["overlap_months"] or 0),
+                    "title": (f"{t['company']}｜{_STRENGTH_CN.get(t['strength'], '')}"
+                              f"｜重叠 {t['overlap_months']} 个月"),
+                })
+
+        elif view == "peers":
+            # 人是节点、公司是分组。同行关系画在一对人之间看不出「哪家公司
+            # 对哪家公司」，所以这里改成画公司对公司：同一条边上的所有人
+            # 都在这两家公司之间流动或互为对手，扫赛道时更有用。
+            agg = {}
+            for x in rel["peers"]:
+                key = (x["a_company_id"], x["b_company_id"])
+                if key[0] > key[1]:
+                    key = (key[1], key[0])
+                slot = agg.setdefault(key, {
+                    "relation": x["relation"],
+                    "strength": x["strength"],
+                    "persons": [],
+                })
+                # 同一对公司可能既有竞对又有同赛道，取强的那条
+                rank = {"rival": 3, "same_segment": 2, "same_industry": 1}
+                if rank.get(x["relation"], 0) > rank.get(slot["relation"], 0):
+                    slot["relation"] = x["relation"]
+                if (_STRENGTH_ORDER.get(x["strength"], 0) >
+                        _STRENGTH_ORDER.get(slot["strength"], 0)):
+                    slot["strength"] = x["strength"]
+                slot["persons"].append(x["a"])
+            for (ca, cb), v in agg.items():
+                edges.append({
+                    "a": f"c{ca}", "b": f"c{cb}",
+                    "kind": v["relation"], "strength": v["strength"],
+                    "label": str(len(v["persons"])),
+                    "title": (f"{_REL_CN.get(v['relation'], v['relation'])}"
+                              f"｜{len(v['persons'])} 人"),
+                })
+            want = set()
+            for e in edges:
+                want.add(e["a"][1:])
+                want.add(e["b"][1:])
+            nodes = [cnode(int(c)) for c in sorted(want)]
+
+        elif view == "flows":
+            for f in rel["flows"]:
+                edges.append({
+                    "a": f"c{f['from_company_id']}",
+                    "b": f"c{f['to_company_id']}",
+                    "kind": "flow", "strength": "medium",
+                    "label": str(f["count"]),
+                    "title": f"{f['count']} 人从这家流向那家",
+                })
+            want = set()
+            for e in edges:
+                want.add(e["a"][1:])
+                want.add(e["b"][1:])
+            nodes = [cnode(int(c)) for c in sorted(want)]
+
+        # 去掉没有边的孤立节点：关系图里一个点孤零零摆着没有意义，
+        # 反而让人以为「有关系但没画出来」。
+        linked = set()
+        for e in edges:
+            linked.add(e["a"])
+            linked.add(e["b"])
+        nodes = [n for n in nodes if n["id"] in linked]
+
+        # link_edges 只返回边（带坐标），布局结果要单独合并回来。
+        # 直接 `return link_edges(layout(...), edges)` 会把整个 graph 变成
+        # 一个边数组，模板里 graph.nodes 永远是空的——图上什么都没有。
+        laid = graph_layout.layout(nodes)
+        laid["edges"] = graph_layout.link_edges(laid, edges)
+        return laid
 
     # ---------- 页面：报表 ----------
     def page_reports(self, conn, actor, g):
