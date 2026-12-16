@@ -82,6 +82,9 @@ import match_engine as M
 import relations
 import graph_layout
 
+# 寻访路径：从项目出发沿竞对关系找人。与 relations 的分工见该模块头部说明。
+import sourcing
+
 # 关系类型的显示名。放在模块级而不是模板里：模型和模板都要用，
 # 而且改文案时能一次改全，不会出现「这边叫同行、那边叫竞争」。
 _STRENGTH_CN = {"strong": "强", "medium": "中", "weak": "弱"}
@@ -1885,6 +1888,10 @@ class Handler(BaseHTTPRequestHandler):
         if head == "projects":
             if len(parts) > 1 and parts[1] == "new":
                 return self.page_project_new(conn, actor)
+            # /projects/<id>/sourcing —— 寻访路径。必须放在详情之前判断，
+            # 否则 parts[1] 会被当成项目 id 交给详情页。
+            if len(parts) > 2 and parts[2] == "sourcing":
+                return self.page_project_sourcing(conn, actor, parts[1], g)
             # /projects/<id>/edit —— 必须放在详情之前判断，
             # 否则 parts[1] 会被当成 id 交给详情页
             if len(parts) > 2 and parts[2] == "edit":
@@ -2065,10 +2072,12 @@ class Handler(BaseHTTPRequestHandler):
             "city": g.get("city"), "education": g.get("education"),
             "status": g.get("status"), "tag": g.get("tag"),
             "contacted": g.get("contacted"), "owner": g.get("owner"),
-            "locked": g.get("locked"),
+            "locked": g.get("locked"), "gender": g.get("gender"),
         }
         if g.get("y_min") or g.get("y_max"):
             f["years"] = [g.get("y_min") or None, g.get("y_max") or None]
+        if g.get("a_min") or g.get("a_max"):
+            f["age"] = [g.get("a_min") or None, g.get("a_max") or None]
         if g.get("s_min") or g.get("s_max"):
             f["salary"] = [g.get("s_min") or None, g.get("s_max") or None]
         return f
@@ -2897,6 +2906,37 @@ class Handler(BaseHTTPRequestHandler):
                                      tree=self._project_tree(
                                          conn, actor, self._project_filter(g)),
                                      g=g, back_qs=self._back_qs(g)))
+
+    # ---------- 页面：寻访路径 ----------
+    def page_project_sourcing(self, conn, actor, sid, g):
+        """项目 → 客户 → 竞对 → 人。
+
+        和 Mapping 那几张关系图的区别：那几张回答「这些公司/人是什么关系」，
+        这一页回答「明天先打给谁」。少了客户这一环，整条路径不成立，
+        所以这里宁可给明确的空态说明，也不返回一张空表。
+        """
+        try:
+            pjid = int(sid)
+        except (TypeError, ValueError):
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="项目不存在"), 404)
+
+        try:
+            limit_per_company = max(1, min(30, int(g.get("limit") or 8)))
+        except ValueError:
+            limit_per_company = 8
+
+        res = sourcing.sourcing_path(conn, pjid, actor=actor,
+                                     limit_per_company=limit_per_company)
+        if res is None:
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="项目不存在"), 404)
+
+        return self.send_html(render(
+            "sourcing.html", user=actor, nav="project",
+            pr=res["project"], client=res["client"],
+            routes=res["routes"], reason=res["reason"],
+            stats=res["stats"], limit_per_company=limit_per_company))
 
     # ---------- 页面：客户 ----------
     def _client_filter(self, g):

@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block title %}{{ pr.name }} · 寻访路径 · 人才地图{% endblock %}
+{% block head %}
+<style>
+/* 这一页回答的问题只有一个：明天该打给谁。
+   所以版式照着「路线图」来排，不照着「数据表」来排：
+   一个客户 → 一串对手公司 → 每家公司下面挂人。
+   把公司按关系强弱排在上面，人就自然形成了优先级。 */
+
+.shead{background:var(--card);border-bottom:1px solid var(--line);padding:20px 24px}
+.shead h1{font-size:20px;font-weight:500;margin:0}
+.shead .sub{font-size:13px;color:var(--t3);margin-top:6px;line-height:1.7}
+
+/* 起点：客户。做成一个带边框的块，视觉上明确「这是出发点」 */
+.origin{display:flex;align-items:center;gap:12px;margin-top:16px;
+  background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px 16px}
+.origin .k{font-size:12px;color:var(--t3);flex:none}
+.origin .v{font-weight:500}
+.origin .seg{font-size:12px;color:var(--t2);background:var(--card);
+  border:1px solid var(--line);border-radius:4px;padding:2px 8px}
+
+/* 汇总条：一眼看清总量，不用数卡片 */
+.sstat{display:flex;gap:0;border:1px solid var(--line);border-radius:6px;
+  overflow:hidden;margin-bottom:20px;background:var(--card)}
+.sstat .c{flex:1;padding:14px 16px;border-right:1px solid var(--line)}
+.sstat .c:last-child{border-right:none}
+.sstat .c .k{font-size:12px;color:var(--t3)}
+.sstat .c .v{font-family:var(--mono);font-size:22px;font-weight:500;line-height:1.5}
+
+/* 路线卡片：一家公司一张 */
+.route{background:var(--card);border:1px solid var(--line);border-radius:6px;
+  margin-bottom:12px;overflow:hidden}
+.route-h{display:flex;align-items:center;gap:12px;padding:14px 16px;
+  border-bottom:1px solid var(--line);background:var(--bg)}
+.route-h .nm{font-weight:500;font-size:14px}
+.route-h .nm a{color:inherit}
+.route-h .spacer{flex:1}
+.route-h .cnt{font-size:12px;color:var(--t3);font-family:var(--mono)}
+
+/* 关系标签：竞对用 risk 色，同赛道用 info 色。
+   不用两种以上的颜色——关系只有两种，多了反而要查图例。 */
+.rel{font-size:11px;border-radius:3px;padding:2px 7px;flex:none;
+  border:1px solid transparent;white-space:nowrap}
+.rel.rival{color:var(--risk);border-color:var(--risk);background:transparent}
+.rel.same_segment{color:var(--info);border-color:var(--info);background:transparent}
+.rel-note{font-size:11px;color:var(--t3);font-style:normal}
+
+/* 人的行：分两组（现任 / 前员工），组头是细分隔条 */
+.pgroup{padding:4px 0}
+.pgroup + .pgroup{border-top:1px solid var(--line)}
+.pgroup-h{font-size:11px;color:var(--t3);padding:8px 16px 4px;
+  display:flex;align-items:center;gap:8px}
+.pgroup-h .hint{color:var(--t3);font-size:11px}
+.prow{display:flex;align-items:center;gap:12px;padding:9px 16px}
+.prow:hover{background:var(--hover)}
+.prow .sc{font-family:var(--mono);font-size:13px;flex:none;width:30px;
+  text-align:right;color:var(--t2)}
+.prow .sc.hi{color:var(--t1);font-weight:500}
+.prow .who{flex:1;min-width:0}
+.prow .who .nm{font-weight:500}
+.prow .who .nm a{color:inherit}
+.prow .who .mt{font-size:12px;color:var(--t3);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .act{flex:none;font-size:12px}
+/* 前员工行整体压低一档对比度会更"高级"，但这里不做：
+   前员工是这一页最该打的电话，压暗等于把人往后推。 */
+
+/* 空态：说清「为什么空」，不说「暂无数据」 */
+.empty{background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:28px 24px;text-align:center}
+.empty h3{font-size:14px;font-weight:500;margin:0 0 10px}
+.empty p{font-size:13px;color:var(--t2);line-height:1.8;margin:0 auto;max-width:520px}
+.empty .fix{margin-top:16px;font-size:12.5px;color:var(--t3);
+  border-top:1px solid var(--line);padding-top:14px;max-width:520px;margin-left:auto;margin-right:auto}
+
+@media(max-width:760px){
+  .sstat{flex-wrap:wrap}
+  .sstat .c{min-width:50%;border-bottom:1px solid var(--line)}
+}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="shead">
+  <h1>寻访路径</h1>
+  <div class="sub">
+    {{ pr.name }} · {{ pr.code }}
+    {% if pr.function_name %} · {{ pr.function_name }}{% endif %}
+    {% if pr.location %} · {{ pr.location }}{% endif %}
+  </div>
+
+  {% if client %}
+  <div class="origin">
+    <span class="k">起点</span>
+    <span class="v">{{ client.name }}</span>
+    {% if client.segment_name %}<span class="seg">{{ client.segment_name }}</span>
+    {% elif client.industry_name %}<span class="seg">{{ client.industry_name }}</span>
+    {% endif %}
+    <span class="k" style="margin-left:auto">
+      沿这家的竞对关系往外走，看我们库里有哪些人
+    </span>
+    <a class="btn btn-sm" href="{{ U }}/projects/{{ pr.id }}">返回项目</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="wrap">
+
+{% if routes %}
+  <div class="sstat">
+    <div class="c"><div class="k">该挖的公司</div><div class="v">{{ stats.companies }}</div></div>
+    <div class="c"><div class="k">现任（要说服）</div><div class="v">{{ stats.now }}</div></div>
+    <div class="c"><div class="k">前员工（好挖）</div><div class="v">{{ stats.past }}</div></div>
+    <div class="c"><div class="k">可打电话的人</div><div class="v">{{ stats.people }}</div></div>
+  </div>
+
+  {% for r in routes %}
+  <div class="route">
+    <div class="route-h">
+      <span class="rel {{ r.relation }}">
+        {{ '互为竞争对手' if r.relation == 'rival' else '同一细分赛道' }}
+      </span>
+      <span class="nm">
+        <a href="{{ U }}/company-profiles/{{ r.company.id }}">{{ r.company.name }}</a>
+      </span>
+      {% if r.company.note %}<span class="rel-note">{{ r.company.note }}</span>{% endif %}
+      <span class="spacer"></span>
+      <span class="cnt">
+        现任 {{ r.n_now }} · 前员工 {{ r.n_past }}
+        {% if r.n_now + r.n_past > (r.now|length) + (r.past|length) %}
+          （列前 {{ (r.now|length) + (r.past|length) }}）
+        {% endif %}
+      </span>
+    </div>
+
+    {% if r.past %}
+    <div class="pgroup">
+      <div class="pgroup-h">
+        前员工
+        <span class="hint">已经离开这家，流动意愿被证明过，而且懂内部</span>
+      </div>
+      {% for p in r.past %}
+      <div class="prow">
+        <span class="sc {{ 'hi' if p.score >= 70 }}">{{ p.score }}</span>
+        <div class="who">
+          <div class="nm"><a href="{{ U }}/talent/{{ p.person_id }}">{{ p.name }}</a>
+            <span class="s12 t3" style="font-weight:400">
+              {{ p.title or '' }}{% if p.city %} · {{ p.city }}{% endif %}
+            </span>
+          </div>
+          <div class="mt">
+            {{ p.since_ym or '?' }} – {{ p.end_ym or '?' }} 在此任职
+            {% if p.hits %} · {{ p.hits|join('；') }}{% endif %}
+          </div>
+        </div>
+        <div class="act">
+          <a class="s12" href="{{ U }}/talent/{{ p.person_id }}">看档案</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if r.now %}
+    <div class="pgroup">
+      <div class="pgroup-h">
+        现任
+        <span class="hint">人在对手公司，得说服他动</span>
+      </div>
+      {% for p in r.now %}
+      <div class="prow">
+        <span class="sc {{ 'hi' if p.score >= 70 }}">{{ p.score }}</span>
+        <div class="who">
+          <div class="nm"><a href="{{ U }}/talent/{{ p.person_id }}">{{ p.name }}</a>
+            <span class="s12 t3" style="font-weight:400">
+              {{ p.title or '' }}{% if p.city %} · {{ p.city }}{% endif %}
+            </span>
+          </div>
+          <div class="mt">
+            {% if p.since_ym %}{{ p.since_ym }} 至今{% else %}在职{% endif %}
+            {% if p.hits %} · {{ p.hits|join('；') }}{% endif %}
+          </div>
+        </div>
+        <div class="act">
+          <a class="s12" href="{{ U }}/talent/{{ p.person_id }}">看档案</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+
+  <div class="s12 t3" style="margin-top:20px;line-height:1.8">
+    排序说明：分数是「可挖性」，不是匹配度。匹配分说明他符合项目要求，
+    在这之上前员工 +8、竞对 +5、同赛道 +2，只用来决定先打哪个电话。
+    每家公司最多列 {{ limit_per_company }} 人，但总数照实显示——
+    上面写着「还有几个没列出来」，比只显示前几名有用。
+  </div>
+
+{% else %}
+  <div class="empty">
+    <h3>
+      {% if not client %}
+        项目还没关联客户
+      {% elif pr.status and pr.status != 'open' %}
+        这个项目已经{{ pr.status }}，不需要再寻访
+      {% elif stats.found %}
+        对手公司里有人，但对不上这个项目
+      {% elif stats.n_rivals %}
+        对手公司找到了 {{ stats.n_rivals }} 家，但里面还没有人
+      {% else %}
+        客户没有可用的竞对关系
+      {% endif %}
+    </h3>
+    <p>{{ reason }}</p>
+    {# 顺序和 service 层一致：先补客户，再谈状态。
+       客户是空的，把状态改回 open 也照样走不通。 #}
+    {% if not client %}
+    <div class="fix">
+      项目没有客户，就没有竞对可查——竞对关系是挂在公司上的，
+      路径的第一步就断了。去「编辑项目」把客户补上，这一页会自动长出来。
+    </div>
+    {% elif pr.status and pr.status != 'open' %}
+    <div class="fix">
+      要重新开始寻访，先去项目里把状态改回进行中。
+    </div>
+    {% elif stats.n_rivals and not stats.found %}
+    <div class="fix">
+      路径本身是通的：客户认了、{{ stats.n_rivals }} 家对手也找出来了，
+      缺的只是这些公司里的人。去公司档案页把人录进去，
+      下次打开这一页，名单会自己出来。
+    </div>
+    {% elif stats.found and not stats.people %}
+    <div class="fix">
+      已经有 {{ stats.found }} 个人在对手公司里，只是匹配分没过门槛。
+      两个办法：把项目的职能/地区/薪资放宽一点，或者直接去人才库按条件筛一轮
+      —— 那一页不受这里门槛的限制。
+    </div>
+    {% else %}
+    <div class="fix">
+      检查两件事：① 客户公司有没有挂细分赛道（挂到三级，不是一级行业）；
+      ② 公司档案里有没有建竞争对手关系。两者有其一，这一页就会有内容。
+    </div>
+    {% endif %}
+  </div>
+{% endif %}
+
+</div>
+{% endblock %}

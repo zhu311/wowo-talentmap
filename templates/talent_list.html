@@ -76,7 +76,7 @@
       <div class="fld">
         <button class="btn btn-primary" type="submit">搜索</button>
       </div>
-      <div class="fld"><button class="dim-toggle" type="button" onclick="tg()">更多条件（共 15 维）</button></div>
+      <div class="fld"><button class="dim-toggle" type="button" onclick="tg()">更多条件（共 17 维）</button></div>
     </div>
 
     <div class="adv" id="adv">
@@ -98,6 +98,17 @@
           <input type="number" name="y_min" value="{{ g.y_min or '' }}" min="0" step="1"></div>
         <div><label class="f">年限（止）</label>
           <input type="number" name="y_max" value="{{ g.y_max or '' }}" min="0" step="1"></div>
+        <div><label class="f">年龄（起）</label>
+          <input type="number" name="a_min" value="{{ g.a_min or '' }}" min="18" max="70" step="1"></div>
+        <div><label class="f">年龄（止）</label>
+          <input type="number" name="a_max" value="{{ g.a_max or '' }}" min="18" max="70" step="1"></div>
+        <div><label class="f">性别</label>
+          <select name="gender">
+            <option value="">不限</option>
+            {% for s in ['男','女'] %}
+            <option value="{{ s }}" {{ 'selected' if f.gender==s }}>{{ s }}</option>
+            {% endfor %}
+          </select></div>
         <div><label class="f">薪资（起，元/月）</label>
           <input type="number" name="s_min" value="{{ g.s_min or '' }}" min="0" step="1000"></div>
         <div><label class="f">薪资（止，元/月）</label>

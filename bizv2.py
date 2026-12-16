@@ -726,6 +726,7 @@ SEARCH_DIMS = [
     ("keyword", "关键词"), ("name", "姓名"), ("company", "公司"),
     ("title", "职位"), ("industry", "行业"), ("function", "职能"),
     ("city", "地区"), ("education", "学历"), ("years", "年限"),
+    ("age", "年龄"), ("gender", "性别"),
     ("salary", "薪资"), ("status", "状态"), ("tag", "标签"),
     ("contacted", "最近联系"), ("owner", "归属人"), ("locked", "是否锁定"),
 ]
@@ -804,6 +805,25 @@ def search_persons(conn, actor, f=None, sort="recent", limit=50, offset=0):
         if hi not in (None, ""):
             conds.append("p.years_exp <= %s")
             params.append(float(hi))
+
+    # 年龄：从 birth_date 反算。用 age() 而不是手算年份差，
+    # 因为周岁要按生日是否已过算，`extract(year from age(birth_date))`
+    # 正好是满周岁口径。没有生日的人直接排除（NULL 比较不成立），
+    # 这是对的：不知道年龄就不该出现在「35 岁以下」的结果里。
+    age = f.get("age")
+    if age not in (None, "", [], "any"):
+        lo, hi = (age + [None, None])[:2] if isinstance(age, list) else (age, None)
+        if lo not in (None, ""):
+            conds.append("extract(year from age(p.birth_date)) >= %s")
+            params.append(float(lo))
+        if hi not in (None, ""):
+            conds.append("extract(year from age(p.birth_date)) <= %s")
+            params.append(float(hi))
+
+    gen = (f.get("gender") or "").strip() if isinstance(f.get("gender"), str) else ""
+    if gen and gen != "any":
+        conds.append("p.gender = %s")
+        params.append(gen)
 
     sal = f.get("salary")
     if sal not in (None, "", []):
@@ -1217,6 +1237,16 @@ def _score_pair(conn, person, project):
     return score, hits
 
 
+def score_pair(conn, person, project):
+    """给一对（人, 项目）打分。对外入口。
+
+    存在这个包装只是为了不让外部模块直接调 _score_pair：
+    下划线函数随时可能改签名，跨模块依赖它会让重构变成全站改动。
+    这里把「打分口径」固定成 0~100 归一化分 + 命中原因列表。
+    """
+    return _score_pair(conn, person, project)
+
+
 def _score_pair_legacy(conn, person, project):
     """原始绝对分算法，保留仅作对照排查用。"""
     scored, hits = 0, []
@@ -1234,18 +1264,30 @@ def _score_pair_legacy(conn, person, project):
 
 
 def _match_function(person, project):
-    """职能匹配：职位/部门关键词是否对上项目的 function_name"""
+    """职能匹配：职位/部门关键词是否对上项目的 function_name
+
+    person 里可以带 extra_titles（字符串或列表）参与判断。这是为
+    寻访路径加的：一个在我们库里叫「渠道总监」的人，可能当年在对手公司
+    就是「华东销售经理」——后者才是他懂那家公司的证据。只用当前职位打分，
+    等于把这段最相关的经历丢掉。
+    """
     fn = (project.get("function_name") or "").lower()
     if not fn:
         return 0, "项目未填职能"
+    extra = person.get("extra_titles") or []
+    if isinstance(extra, str):
+        extra = [extra]
     hay = " ".join(filter(None, [
         (person.get("current_title") or "").lower(),
         (person.get("current_dept") or "").lower(),
-    ]))
+    ] + [str(x).lower() for x in extra if x]))
     if not hay:
         return 0, "候选人职位为空"
+    # 渠道 / 大客户 / KA / 商务 在医疗器械与工业品行业就是销售职能的
+    # 另一种叫法。原来只认「销售」二字，会把一整批渠道总监判成职能不符。
     for kw in ("销售", "市场", "研发", "技术", "产品", "运营", "财务",
-               "人力", "hr", "法务", "采购", "生产", "质量", "临床", "注册"):
+               "人力", "hr", "法务", "采购", "生产", "质量", "临床", "注册",
+               "渠道", "大客户", "ka", "商务", "客户经理"):
         if kw in fn and kw in hay:
             return MATCH_WEIGHT["function"], f"职能对上「{kw}」"
     if fn in hay:

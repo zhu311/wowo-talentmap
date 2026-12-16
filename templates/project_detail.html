@@ -130,6 +130,14 @@
         ↓ 导出推荐报告
       </a>
       {% endif %}
+      {# 寻访路径的入口放在这里而不是单独一个导航项：
+         它是「针对某个项目」的动作，离开项目就没有意义。
+         放主导航里会让人以为是一张全站视图。 #}
+      <a class="btn btn-sm btn-primary" style="margin-top:12px;display:inline-block"
+         href="{{ U }}/projects/{{ pr.id }}/sourcing"
+         title="沿客户竞对关系，找库里在这几家对手公司的人">
+        → 竞对挖人
+      </a>
     </div>
   </div>
 </div>
