@@ -1,7 +1,8 @@
 # 部署指南
 
-面向**第一次自建部署**的人。按顺序做一遍即可跑起来，全部步骤在
-Ubuntu 22.04 / 24.04 与 macOS 上验证过。
+面向**第一次自建部署**的人。按顺序做一遍即可跑起来。
+
+基线是 Ubuntu 22.04 / 24.04；macOS 也能跑，见最后的「本地试用」。
 
 如果你只是想先看看界面长什么样，跳到最后的「本地试用」。
 
@@ -261,7 +262,7 @@ sudo certbot --nginx -d 你的域名.com
 
 ## 8. 部署完成后必做的四件事
 
-1. **改掉 admin 初始密码之外的东西**：登录后进「设置」，把团队、角色按实际调整
+1. **按实际组织调整账号体系**：登录后进「设置」，把团队、角色改成你团队的样子
 2. **备份 `secret.key`**：复制到密码管理器或离线存储
 3. **配数据库自动备份**（见下）
 4. **确认对外只有 443**：`sudo ufw allow 443 && sudo ufw allow 22 && sudo ufw enable`，
@@ -362,13 +363,17 @@ PGBIN=/tmp/pgtest/node_modules/@embedded-postgres/darwin-x64/native/bin
 $PGBIN/initdb -D /tmp/pgdata -U wowo --auth=trust -E UTF8
 $PGBIN/pg_ctl -D /tmp/pgdata -l /tmp/pg.log -o "-p 55432 -k /tmp" start
 
-# 3. 建库导表
-psql -h /tmp -p 55432 -U wowo -d postgres -c "CREATE DATABASE wowo_talentmap"
-psql -h /tmp -p 55432 -U wowo -d wowo_talentmap -f sql/001_schema.sql
-psql -h /tmp -p 55432 -U wowo -d wowo_talentmap -f sql/002_seed_dicts.sql
+# 3. 建库导表（嵌入式包不带 psql，用项目自带脚本）
+python3 -c "
+import psycopg2
+c=psycopg2.connect(host='/tmp',port=55432,user='wowo',dbname='postgres')
+c.autocommit=True; c.cursor().execute('CREATE DATABASE wowo_talentmap'); c.close()"
+
+cd /opt/wowo-talentmap
+python3 tools/init_db.py --dsn "dbname=wowo_talentmap user=wowo host=/tmp port=55432"
+# 期望输出：初始化完成：32 张表，8 类字典 / 312 条字典项
 
 # 4. 起服务
-cd /opt/wowo-talentmap
 TM_DB_DSN="dbname=wowo_talentmap user=wowo host=/tmp port=55432" \
 TM_ADMIN_PWD='LocalTest2026x' python3 seed_admin.py
 TM_DB_DSN="dbname=wowo_talentmap user=wowo host=/tmp port=55432" python3 server.py
