@@ -171,7 +171,7 @@
           {# 进公司档案页，不是客户 360：候选人老东家绝大多数不是客户，
              跳过去只会看到一个空壳业务面。真的是客户时，档案页里会给入口。 #}
           {% if p.current_company_id %}
-          <a href="{{ U }}/talent/company/{{ p.current_company_id }}"
+          <a href="{{ U }}/talent/company/{{ p.current_company_id }}?from={{ p.id }}{{ ('&' ~ back_qs) if back_qs else '' }}"
              title="查看这家公司档案">{{ p.current_company_name }}</a>
           {% else %}
           <a href="{{ U }}/talent?company={{ p.current_company_name|urlencode }}"
@@ -272,7 +272,7 @@
              没建档的公司（company_id 为空）就退回按公司名筛人，不假装有档案。 #}
           <div class="co">
             {% if e.company_id %}
-            <a href="{{ U }}/talent/company/{{ e.company_id }}"
+            <a href="{{ U }}/talent/company/{{ e.company_id }}?from={{ p.id }}{{ ('&' ~ back_qs) if back_qs else '' }}"
                title="查看这家公司档案">{{ e.company_name or '—' }}</a>
             {% elif e.company_name %}
             <a href="{{ U }}/talent?company={{ e.company_name|urlencode }}"

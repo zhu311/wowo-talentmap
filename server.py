@@ -2237,13 +2237,26 @@ class Handler(BaseHTTPRequestHandler):
             LIMIT 200
         """, [cid, cid] + sc_params)
 
+        # 返回层级：公司档案是从某个人的详情页点进来的，返回就该回到那个人，
+        # 而不是把人甩回人才列表（用户会觉得「我刚才看的那个人呢？」）。
+        # from 只认整数 id，且必须是当前用户看得见的人，否则退回列表。
+        back_person = None
+        from_pid = g.get("from")
+        if from_pid:
+            try:
+                back_person = B.get_person(conn, actor, int(from_pid))
+            except (TypeError, ValueError):
+                back_person = None
+
         return self.send_html(render("company_detail.html", user=actor,
                                      nav="talent", co=co, subs=subs,
                                      current=current, past=past,
+                                     back_person=back_person,
                                      f=self._talent_filter(g),
                                      tree=self._talent_tree(
                                          conn, actor, self._talent_filter(g)),
-                                     back_qs=self._back_qs(g)))
+                                     # from 是导航参数，不能混进返回列表的筛选串
+                                     back_qs=self._back_qs(g, skip=("from",))))
 
     def _has_col(self, conn, table, col):
         r = q(conn, """SELECT 1 FROM information_schema.columns
@@ -2251,16 +2264,19 @@ class Handler(BaseHTTPRequestHandler):
                          AND column_name=%s""", (table, col), one=True)
         return bool(r)
 
-    def _back_qs(self, g):
+    def _back_qs(self, g, skip=()):
         """「返回上一级」要带回的查询串。
 
         详情页本身不接收筛选参数以外的查询串（id 在 path 里），
         但用户从「产业=制造 且 城市=杭州」的列表点进来时，
         返回必须回到那个筛选结果，而不是清空重来。
         所以把详情页收到的查询串原样带到返回链接上。
+
+        skip：导航参数（比如公司档案页的 from=人才id）不能混进返回链接，
+        否则「返回人才列表」会带上一个列表页不认识的参数。
         """
         return "&".join(f"{k}={v}" for k, v in g.items()
-                        if v not in (None, ""))
+                        if v not in (None, "") and k not in skip)
 
     # ---------- 页面：新建项目 ----------
     def page_project_new(self, conn, actor):

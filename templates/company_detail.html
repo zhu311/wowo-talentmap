@@ -65,11 +65,20 @@
 {% endblock %}
 
 {% block body %}
+{# 返回层级：公司档案是从某个人才详情点进来的，返回必须回到那个人，
+   而不是把人甩回人才列表。from 只在本次导航链里有效，
+   所以公司之间的跳转（母公司/子公司）也要把它带上，否则点一层就丢了。 #}
+{% set co_qs = ('?from=' ~ back_person.id ~ (('&' ~ back_qs) if back_qs else '')) if back_person else '' %}
 <div class="shell">
   {{ F.talent(tree, f, U ~ '/talent', False) }}
 
   <div class="main-pane">
-    {{ F.back(U ~ '/talent' ~ ('?' ~ back_qs if back_qs else ''), '人才列表') }}
+    {% if back_person %}
+      {{ F.back(U ~ '/talent/' ~ back_person.id ~ ('?' ~ back_qs if back_qs else ''),
+                '人才详情 · ' ~ (back_person.name or '上一位')) }}
+    {% else %}
+      {{ F.back(U ~ '/talent' ~ ('?' ~ back_qs if back_qs else ''), '人才列表') }}
+    {% endif %}
 
     <div class="cp">
       <div class="cp-head">
@@ -92,7 +101,7 @@
           {% if past %}<span class="tag tag-gray">{{ past|length }} 人曾任职</span>{% endif %}
           {% if co.parent_name %}
           <a class="tag tag-line" style="text-decoration:none"
-             href="{{ U }}/talent/company/{{ co.parent_id }}">母公司 {{ co.parent_name }}</a>
+             href="{{ U }}/talent/company/{{ co.parent_id }}{{ co_qs }}">母公司 {{ co.parent_name }}</a>
           {% endif %}
         </div>
       </div>
@@ -145,7 +154,7 @@
             <div class="k">母公司</div>
             <div class="v">
               {% if co.parent_name %}
-                <a href="{{ U }}/talent/company/{{ co.parent_id }}">{{ co.parent_name }}</a>
+                <a href="{{ U }}/talent/company/{{ co.parent_id }}{{ co_qs }}">{{ co.parent_name }}</a>
               {% else %}—{% endif %}
             </div>
           </div>
@@ -177,7 +186,7 @@
       <div class="cp-sec">
         <div class="cp-sec-h">子公司 <span class="n">{{ subs|length }}</span></div>
         {% for s in subs %}
-        <a class="pl" href="{{ U }}/talent/company/{{ s.id }}">
+        <a class="pl" href="{{ U }}/talent/company/{{ s.id }}{{ co_qs }}">
           <div class="nm">{{ s.name }}</div>
           <div class="m">
             {% if s.short_name %}{{ s.short_name }} · {% endif %}
