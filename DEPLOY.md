@@ -312,19 +312,27 @@ sudo -u wowo env TM_DB_DSN="$(grep ^TM_DB_DSN= /etc/wowo-talentmap/db.env | cut 
 
 # Mapping 四视图：关系图坐标、强度筛选、数据范围收窄
 sudo -u wowo env TM_DB_DSN="同上" TM_BASE=https://你的域名 python3 verify_mapping.py
+
+# 寻访路径：入口通、名单对得上库、空态有说明、不越权不泄露
+sudo -u wowo env TM_DB_DSN="同上" TM_BASE=https://你的域名 python3 verify_sourcing.py
 ```
 
-两个脚本都会临时建一个 `e2e_*` 管理员账号，跑完自动停用。不删是因为
+三个脚本都会临时建一个 `e2e_*` 管理员账号，跑完自动停用。不删是因为
 会话表和审计表都有外键指向 users，删用户会连带清掉审计记录。
 
 **注意 `TM_BASE` 用 https**：验证脚本走 Cookie 登录，而 Cookie 带 `Secure`
 属性，HTTP 下客户端根本不会保存，表现成「登录成功但下一页又是登录页」。
 
-关系计算层和布局层另有纯逻辑单元测试，不需要数据库：
+`verify_sourcing.py` 需要库里至少有一条「客户挂了三级赛道 + 项目处于 open」，
+否则它会打印跳过并返回码 2——这不是失败，是没数据可验。想手工看效果，
+建一个项目、给客户挂上 `market_segments`，再在对手公司的档案里录两个人。
+
+关系计算层、布局层、寻访路径另有纯逻辑单元测试，不需要数据库：
 
 ```bash
 python3 test_relations.py     # 22 项：时间边界、升职合并、三级判定降级
 python3 test_graph_layout.py  # 16 项：节点不重叠、不出界、确定性
+python3 test_sourcing.py      # 19 项：双向竞对、前员工优先、门槛与空态
 ```
 
 ---
