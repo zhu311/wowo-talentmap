@@ -129,11 +129,75 @@ def get_user_by_token(conn, token):
           AND s.expires_at > now()
           AND u.is_active = TRUE
     """, (core.hash_token(token),), one=True)
-    return _public_user(u) if u else None
+    if not u:
+        return None
+    actor = _public_user(u)
+    # 记下当前会话的 token 哈希：改密时要用它把「其他会话」踢掉、
+    # 同时留住当前这条，否则用户改完密码自己也被登出。
+    actor["_token"] = token
+    return actor
 
 
 def has_perm(actor, perm):
     return bool(actor and (actor.get("perms") or {}).get(perm))
+
+
+MIN_PWD_LEN = 12
+
+
+def check_pwd_strength(pwd):
+    """校验新密码强度。返回错误文案，通过则返回 None。"""
+    if not pwd:
+        return "请输入新密码"
+    if len(pwd) < MIN_PWD_LEN:
+        return f"新密码至少 {MIN_PWD_LEN} 位"
+    if not any(c.isalpha() for c in pwd) or not any(c.isdigit() for c in pwd):
+        return "新密码需同时包含字母和数字"
+    if pwd.isdigit() or pwd.isalpha():
+        return "新密码不能是纯数字或纯字母"
+    return None
+
+
+def change_password(conn, actor, old_pwd, new_pwd, confirm=None,
+                    ip=None, ua=None):
+    """修改当前登录用户自己的密码。
+
+    返回 (ok, message)。成功后：
+      · 清掉 must_change_pwd
+      · **吊销该用户其他所有会话**——密码变了，之前在别的设备上
+        登着的会话就不该继续有效，否则改密等于没改
+      · 保留当前这条会话，避免刚改完就被踢回登录页
+    """
+    if confirm is not None and new_pwd != confirm:
+        return False, "两次输入的新密码不一致"
+
+    err = check_pwd_strength(new_pwd)
+    if err:
+        return False, err
+
+    u = q(conn, "SELECT id, password_hash, password_salt FROM users WHERE id=%s",
+          (actor["id"],), one=True)
+    if not u:
+        return False, "账号不存在"
+
+    if not core.verify_password(old_pwd or "", u["password_hash"], u["password_salt"]):
+        audit_login(conn, u["id"], actor["username"], "pwd_change_failed",
+                    ip, ua, {"reason": "bad_old_password"})
+        return False, "原密码不正确"
+
+    if core.verify_password(new_pwd, u["password_hash"], u["password_salt"]):
+        return False, "新密码不能与原密码相同"
+
+    h, s = core.hash_password(new_pwd)
+    q(conn, """UPDATE users SET password_hash=%s, password_salt=%s,
+               must_change_pwd=FALSE, failed_logins=0, locked_until=NULL
+               WHERE id=%s""", (h, s, u["id"]))
+    q(conn, """UPDATE sessions SET revoked_at=now()
+               WHERE user_id=%s AND revoked_at IS NULL
+                 AND token_hash IS DISTINCT FROM %s""",
+      (u["id"], core.hash_token(actor.get("_token") or "")))
+    audit_login(conn, u["id"], actor["username"], "pwd_changed", ip, ua)
+    return True, "密码已更新，其他设备上的登录已失效"
 
 
 def require_perm(actor, perm):

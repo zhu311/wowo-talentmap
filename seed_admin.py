@@ -2,10 +2,16 @@
 """初始化角色与管理员账号（幂等，可重复执行）
 
 用法：
-    TM_DB_DSN=... python3 seed_admin.py
-首次登录密码取环境变量 TM_ADMIN_PWD，未设置则用内置默认值。
+    TM_DB_DSN=... TM_ADMIN_PWD='...' python3 seed_admin.py
+
+管理员初始密码必须由环境变量 TM_ADMIN_PWD 提供，**没有内置默认值**。
+原因：默认值一旦写进代码，随仓库公开就意味着所有人都知道这个部署的
+初始口令；而「首次登录强制改密」并不能兜底——它只在你真的实现了改密
+功能、且改密前拦住其他所有请求时才成立。宁可让脚本在这里失败，也不要
+留下一个人人皆知的口令。
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +29,25 @@ ROLES = [
     ("researcher", "寻访员",   "own",   True,  False, True,  False, False, False, False, False),
     ("viewer",   "只读",       "all",   False, False, False, False, False, False, False, False),
 ]
+
+
+MIN_PWD_LEN = 12
+
+
+def read_admin_pwd():
+    """读取并校验管理员初始密码。返回 (pwd, err)。"""
+    pwd = os.environ.get("TM_ADMIN_PWD") or ""
+    if not pwd:
+        return None, (
+            "未设置 TM_ADMIN_PWD。请先指定管理员初始密码，例如：\n"
+            "    TM_ADMIN_PWD='一个足够长的强密码' python3 seed_admin.py\n"
+            "（本项目不提供默认口令，避免默认密码随源码一起泄露）"
+        )
+    if len(pwd) < MIN_PWD_LEN:
+        return None, f"TM_ADMIN_PWD 太短（{len(pwd)} 位），至少 {MIN_PWD_LEN} 位。"
+    if not re.search(r"[A-Za-z]", pwd) or not re.search(r"\d", pwd):
+        return None, "TM_ADMIN_PWD 需同时包含字母和数字。"
+    return pwd, None
 
 
 def main():
@@ -55,14 +80,21 @@ def main():
         if exist:
             print(f"管理员已存在（id={exist['id']}），跳过")
         else:
-            pwd = os.environ.get("TM_ADMIN_PWD", "请通过TM_ADMIN_PWD环境变量设置")
+            pwd, err = read_admin_pwd()
+            if err:
+                conn.rollback()
+                print(f"失败：{err}")
+                return 1
             h, s = core.hash_password(pwd)
             row = q(conn, """INSERT INTO users
                 (username, display_name, password_hash, password_salt,
                  role_id, is_active, must_change_pwd)
-                VALUES ('admin','管理员',%s,%s,%s,TRUE,TRUE) RETURNING id""",
+                VALUES ('admin','管理员',%s,%s,%s,TRUE,FALSE) RETURNING id""",
                     (h, s, admin_role), one=True)
-            print(f"管理员已创建：admin / {pwd}（id={row['id']}，首次登录需改密）")
+            # 密码由部署者自己设定，已满足强度要求，不再强制改密；
+            # 若强行置 must_change_pwd=TRUE 而系统没有改密入口，账号会被永久卡死。
+            print(f"管理员已创建：admin（id={row['id']}）。"
+                  f"密码为你设置的 TM_ADMIN_PWD，请妥善保存。")
 
         conn.commit()
         return 0

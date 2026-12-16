@@ -167,7 +167,7 @@ def dict_cursor(conn):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "TalentMapV2"
+    server_version = "WowoTalentMap"
     sys_version = ""
     protocol_version = "HTTP/1.1"
 
@@ -409,6 +409,15 @@ class Handler(BaseHTTPRequestHandler):
             if not actor:
                 return self.redirect(PREFIX + "/login")
 
+            # 强制改密：must_change_pwd 为真时，除了改密页和登录态维持，
+            # 其他请求一律挡回去。之前这个字段只写进会话、没有任何地方读它，
+            # 等于「承诺了强制改密但没有实现」——现在补上真正的闸门。
+            if actor.get("must_change_pwd"):
+                allowed = ("/password", "/api/password", "/logout",
+                           "/static/")
+                if not any(path == a or path.startswith(a) for a in allowed):
+                    return self.redirect(PREFIX + "/password")
+
             if method == "POST":
                 return self.do_post(conn, actor, path, g)
 
@@ -461,6 +470,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_talent_import(conn, actor, path, f, files)
 
         f = self.read_form()
+
+        if path == "/api/password":
+            return self.api_change_password(conn, actor, f)
 
         if path == "/api/create-person":
             return self.api_create_person(conn, actor, f)
@@ -1792,6 +1804,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.page_reports(conn, actor, g)
         if head == "settings":
             return self.page_settings(conn, actor, g)
+        if head == "password":
+            return self.page_password(conn, actor, g)
         if head == "dicts":
             return self.page_dicts(conn, actor, g)
         if head == "audit":
@@ -2737,6 +2751,28 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_html(render("settings.html", user=actor, nav="settings",
                                      roles=roles, users=users, llm=llm_cfg))
 
+    # ---------- 页面：修改密码 ----------
+
+    def page_password(self, conn, actor, g):
+        """任何人只能改自己的密码，所以不设权限门槛，只要登录即可。"""
+        return self.send_html(render("password.html", user=actor, nav="",
+                                     ok=None, error=None))
+
+    def api_change_password(self, conn, actor, f):
+        ok, msg = A.change_password(
+            conn, actor,
+            f.get("old_password") or "",
+            f.get("new_password") or "",
+            f.get("confirm_password"),
+            self.client_ip(), self.ua())
+        conn.commit()
+        if not ok:
+            return self.send_html(render("password.html", user=actor, nav="",
+                                         ok=None, error=msg), 400)
+        # 密码改了，当前会话本身仍然有效（其他会话已被吊销）。
+        # 让用户回到首页，避免停在改密页上反复提交。
+        return self.redirect(PREFIX + "/?pwd=1")
+
     # ---------- 页面：字典管理 ----------
     def page_dicts(self, conn, actor, g):
         """统一字典管理：一个界面管所有字典。
@@ -2987,7 +3023,7 @@ def main():
         sys.stderr.write(f"app_config schema 初始化失败（设置页无法保存配置）：{e}\n")
 
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    sys.stderr.write(f"talent-map v2 listening on 127.0.0.1:{PORT}\n")
+    sys.stderr.write(f"wowo-talentmap listening on 127.0.0.1:{PORT}\n")
     srv.serve_forever()
 
 
