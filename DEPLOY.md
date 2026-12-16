@@ -301,6 +301,32 @@ sudo systemctl restart wowo-talentmap
 
 如果新版改了表结构，`sql/` 下会有新的迁移脚本，按文件名顺序执行即可。
 
+### 升级后自查
+
+仓库里有两个验证脚本，不需要手工点页面：
+
+```bash
+# 全站冒烟：所有页面都要 200，不出现 Traceback
+sudo -u wowo env TM_DB_DSN="$(grep ^TM_DB_DSN= /etc/wowo-talentmap/db.env | cut -d= -f2-)" \
+     TM_BASE=https://你的域名 python3 smoke_v2.py
+
+# Mapping 四视图：关系图坐标、强度筛选、数据范围收窄
+sudo -u wowo env TM_DB_DSN="同上" TM_BASE=https://你的域名 python3 verify_mapping.py
+```
+
+两个脚本都会临时建一个 `e2e_*` 管理员账号，跑完自动停用。不删是因为
+会话表和审计表都有外键指向 users，删用户会连带清掉审计记录。
+
+**注意 `TM_BASE` 用 https**：验证脚本走 Cookie 登录，而 Cookie 带 `Secure`
+属性，HTTP 下客户端根本不会保存，表现成「登录成功但下一页又是登录页」。
+
+关系计算层和布局层另有纯逻辑单元测试，不需要数据库：
+
+```bash
+python3 test_relations.py     # 22 项：时间边界、升职合并、三级判定降级
+python3 test_graph_layout.py  # 16 项：节点不重叠、不出界、确定性
+```
+
 ---
 
 ## 常见问题
