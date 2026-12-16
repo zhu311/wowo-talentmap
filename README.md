@@ -141,10 +141,12 @@ python3 server.py
 ├── resume_parse.py      简历文本抽取
 ├── report.py            报表与导出
 ├── seed_admin.py        初始化角色与管理员
+├── tools/init_db.py     一键建库并导入基础字典
 ├── sql/                 建表与基础数据
 ├── conf/                配置文件（不入库）
 ├── templates/           Jinja2 模板
-└── static/              前端资源
+├── static/              前端资源
+└── DEPLOY.md            完整部署指南
 ```
 
 ## 部署建议
