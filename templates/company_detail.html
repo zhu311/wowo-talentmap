@@ -108,19 +108,26 @@
 
       {# 是客户才给进客户 360 的入口；不是客户就明说它只是档案，
          免得让人以为「点了没反应是坏了」。 #}
-      {% if co.is_client %}
-      <div class="bar bar-ok">
-        <span class="t">这家公司是<b>你的客户</b>，客户 360 里有它的项目、联系人和合同。</span>
-        <a class="btn btn-sm" href="{{ U }}/clients/{{ co.id }}">打开客户 360</a>
-      </div>
-      {% else %}
       <div class="bar bar-info">
         <span class="t">
+          {% if co.is_client %}
+          这家公司<b>是你的客户</b>，客户 360 里有它的项目、联系人和合同。
+          {% else %}
           这家目前只是<b>公司档案</b>（来自候选人履历），不是你的客户。
           真的成了客户再去客户列表里转化。
+          {% endif %}
+        </span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap">
+          {# 深度档案是「研究这家公司」的地方，和「这家公司里有谁」是两件事，
+             所以放在这里而不是并进下面的人才列表 #}
+          <a class="btn btn-sm" href="{{ U }}/company-profiles/{{ co.id }}">
+            深度档案{% if has_profile %} · 已建档{% endif %} →
+          </a>
+          {% if co.is_client %}
+          <a class="btn btn-sm" href="{{ U }}/clients/{{ co.id }}">打开客户 360</a>
+          {% endif %}
         </span>
       </div>
-      {% endif %}
 
       {# ---------- 基本情况 ---------- #}
       <div class="cp-sec">

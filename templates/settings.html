@@ -162,6 +162,22 @@
     </table>
   </div>
 
+  {% if user.perms.edit %}
+  <div class="card card-b" style="margin-top:16px">
+    <div class="card-h"><h2>公司档案</h2>
+      <span class="s12 t3">标准六段式模板 · AI 按模板填充 · 竞争对手建档</span></div>
+    <div style="padding:16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:260px;font-size:13px;color:var(--t2);line-height:1.8">
+        一家公司一屏档案，字段结构是固定的，不随模型输出变化：
+        基础信息 / 行业定位 / 规模与实力 / 主营业务与产品 / 股权与集团背景 /
+        行业地位与客户基础，另加核心优劣势与竞争对手。
+        点进任意公司可以「AI 按模板填充」，生成结果先预览再决定填不填。
+      </div>
+      <a class="btn btn-primary" href="{{ U }}/company-profiles">打开公司档案 →</a>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card card-b" style="margin-top:16px">
     <div class="card-h"><h2>字典管理</h2>
       <span class="s12 t3">行业 · 岗位 · 专业 · 学历 · 规模 · 渠道 · 求职状态</span></div>

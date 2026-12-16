@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}公司档案 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.cp-wrap{max-width:1180px;margin:0 auto;padding:24px}
+.cp-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.cp-toolbar input[type=text]{min-width:260px}
+.cp-stats{display:flex;gap:20px;flex-wrap:wrap;font-size:13px;color:var(--t2);
+          margin-bottom:16px}
+.cp-stats b{color:var(--t1);font-weight:500;font-family:var(--mono)}
+
+/* 列表行：一条公司一行 */
+.cl{display:grid;grid-template-columns:1fr 150px 110px 120px 130px;
+    gap:12px;align-items:center;padding:11px 16px;
+    border-bottom:1px solid var(--line);text-decoration:none;color:inherit}
+.cl:last-child{border-bottom:none}
+.cl:hover{background:var(--hover)}
+.cl .nm{font-size:13.5px;font-weight:500;min-width:0}
+.cl .nm .sub{font-size:12px;color:var(--t3);font-weight:400;margin-left:6px}
+.cl .c{font-size:12px;color:var(--t3)}
+.cl .c b{color:var(--t2);font-weight:500;font-family:var(--mono)}
+.cl-head{font-size:11.5px;color:var(--t3);letter-spacing:.5px;
+         background:var(--bg);border-bottom:1px solid var(--line)}
+.cl-head:hover{background:var(--bg)}
+@media(max-width:900px){
+  .cl{grid-template-columns:1fr 110px;row-gap:6px}
+  .cl-head{display:none}
+}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="cp-wrap">
+  <div class="ph">
+    <h1>公司档案</h1>
+    <span class="sub">标准六段式模板 · AI 格式化填充 · 竞争对手建档</span>
+  </div>
+
+  <div class="cp-stats">
+    <span>公司总数 <b>{{ stats.n_company }}</b></span>
+    <span>已有档案 <b>{{ stats.n_profile }}</b></span>
+    <span>竞争对手关联 <b>{{ stats.n_link }}</b></span>
+    {% if not llm_ok %}
+    <span class="tag tag-warn">未配置大模型，AI 填充不可用</span>
+    {% endif %}
+  </div>
+
+  <form class="cp-toolbar" method="get" action="{{ U }}/company-profiles">
+    <input type="text" name="keyword" value="{{ keyword }}"
+           placeholder="搜公司名或简称" spellcheck="false">
+    <select name="only">
+      <option value="" {{ 'selected' if not only }}>全部公司</option>
+      <option value="has" {{ 'selected' if only=='has' }}>已有档案</option>
+      <option value="none" {{ 'selected' if only=='none' }}>尚无档案</option>
+    </select>
+    <button class="btn btn-primary" type="submit">筛选</button>
+    {% if keyword or only %}
+    <a class="btn" href="{{ U }}/company-profiles">清空</a>
+    {% endif %}
+  </form>
+
+  <div class="card card-b flush">
+    <div class="cl cl-head">
+      <div>公司</div>
+      <div>档案</div>
+      <div>竞争对手</div>
+      <div>库内人才</div>
+      <div>更新</div>
+    </div>
+    {% for r in rows %}
+    <a class="cl" href="{{ U }}/company-profiles/{{ r.id }}">
+      <div class="nm">
+        {{ r.name }}
+        {% if r.short_name %}<span class="sub">{{ r.short_name }}</span>{% endif %}
+        {% if r.is_client %}<span class="tag tag-ok" style="margin-left:6px">客户</span>{% endif %}
+        {% if r.industry %}<span class="sub">· {{ r.industry }}</span>{% endif %}
+      </div>
+      <div class="c">
+        {% if r.has_profile %}
+          <span class="tag tag-ok">已建档</span>
+          {% if r.profile_source == 'ai' %}
+            <span class="tag tag-warn" title="模型生成、未经人工修订">AI</span>
+          {% elif r.profile_source == 'ai_edited' %}
+            <span class="tag tag-gray" title="模型生成后人工修订过">AI+人工</span>
+          {% endif %}
+        {% else %}
+          <span class="tag tag-gray">未建档</span>
+        {% endif %}
+      </div>
+      <div class="c">{% if r.n_competitors %}<b>{{ r.n_competitors }}</b> 家{% else %}—{% endif %}</div>
+      <div class="c">{% if r.n_person %}<b>{{ r.n_person }}</b> 人{% else %}—{% endif %}</div>
+      <div class="c">
+        {% if r.profile_updated_at %}{{ r.profile_updated_at.strftime('%Y-%m-%d') }}
+        {% else %}—{% endif %}
+      </div>
+    </a>
+    {% else %}
+    <div class="empty" style="padding:48px 24px;text-align:center">
+      <strong>没有符合条件的公司</strong>
+      公司档案来自候选人履历解析，也可以在客户录入时创建。
+    </div>
+    {% endfor %}
+  </div>
+
+  <div style="margin-top:16px;font-size:12px;color:var(--t3);line-height:1.8">
+    档案模板固定为六段：基础信息 / 行业定位 / 规模与实力 / 主营业务与产品 /
+    股权与集团背景 / 行业地位与客户基础，另加竞争对手与优劣势。
+    点进任意公司即可用 AI 按模板填充，也可以手工填写。
+  </div>
+</div>
+{% endblock %}

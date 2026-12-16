@@ -1,0 +1,532 @@
+{% extends "base.html" %}
+{% block title %}{{ co.name }} · 公司档案 · 人才地图{% endblock %}
+{% block head %}
+<style>
+.pf-wrap{max-width:1180px;margin:0 auto;padding:24px}
+.pf-bar{
+  display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+  padding:12px 16px;background:var(--card);border:1px solid var(--line);
+  border-radius:6px;margin-bottom:16px;position:sticky;top:52px;z-index:30;
+}
+.pf-bar .sp{flex:1}
+.pf-msg{font-size:12.5px;line-height:1.6}
+
+/* 档案头 */
+.pf-head{padding:20px 0 16px;border-bottom:1px solid var(--line)}
+.pf-name{font-size:20px;font-weight:500;line-height:1.3}
+.pf-sub{font-size:13px;color:var(--t2);margin-top:4px}
+.pf-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+
+/* 段落 */
+.pf-sec{margin-top:20px}
+.pf-sec-h{
+  display:flex;align-items:baseline;gap:10px;margin-bottom:4px;
+}
+.pf-sec-h .t{font-size:14px;font-weight:500}
+.pf-sec-h .d{font-size:12px;color:var(--t3)}
+.pf-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px 20px;
+         margin-top:12px}
+@media(max-width:820px){.pf-grid{grid-template-columns:1fr}}
+.pf-f{min-width:0}
+.pf-f.wide{grid-column:1/-1}
+.pf-f label{display:block;font-size:12px;color:var(--t3);margin-bottom:4px}
+.pf-f .h{font-size:11.5px;color:var(--t3);margin-top:3px;line-height:1.5}
+.pf-f textarea{min-height:62px;line-height:1.7;resize:vertical}
+.pf-f .ai-mark{
+  display:inline-block;font-size:10.5px;padding:0 5px;border-radius:3px;
+  margin-left:6px;background:var(--info-bg);color:var(--info);
+}
+/* AI 填入的字段给一条左侧色条，方便人工复核时一眼找到 */
+.pf-f.ai-filled input,.pf-f.ai-filled textarea{border-left:3px solid var(--info)}
+
+/* 优劣势：一条一行 */
+.pf-list textarea{min-height:96px;font-size:13px;line-height:1.9}
+
+/* 竞争对手 */
+.cp-row{display:grid;grid-template-columns:1fr 1.2fr 110px;gap:10px;
+        align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.cp-row:last-child{border-bottom:none}
+.cp-row .nm{font-size:13px}
+.cp-row .nm a{color:var(--info);text-decoration:none}
+.cp-row .nm a:hover{text-decoration:underline}
+.cp-row .nt{font-size:12px;color:var(--t3)}
+.cp-row .act{text-align:right}
+@media(max-width:820px){
+  .cp-row{grid-template-columns:1fr;gap:4px}
+  .cp-row .act{text-align:left}
+}
+.cp-add{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.cp-add input{flex:1;min-width:200px}
+
+/* AI 预览弹层 */
+.pv-mask{position:fixed;inset:0;background:var(--mask);z-index:200;
+         display:none;align-items:flex-start;justify-content:center;
+         padding:64px 16px;overflow:auto}
+.pv-mask.on{display:flex}
+.pv{background:var(--card);border:1px solid var(--line2);border-radius:8px;
+    width:100%;max-width:780px;box-shadow:var(--shadow);overflow:hidden}
+.pv-h{padding:14px 18px;border-bottom:1px solid var(--line);
+      display:flex;align-items:center;gap:10px}
+.pv-h .t{font-size:14px;font-weight:500;flex:1}
+.pv-b{padding:16px 18px;max-height:60vh;overflow:auto}
+.pv-f{padding:12px 18px;border-top:1px solid var(--line);
+      display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pv-conf{font-size:12px;padding:2px 8px;border-radius:3px}
+.pv-row{display:grid;grid-template-columns:110px 1fr 26px;gap:10px;
+        padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;
+        align-items:start}
+.pv-row:last-child{border-bottom:none}
+.pv-row .k{color:var(--t3);font-size:12px}
+.pv-row .v{line-height:1.6;word-break:break-word;white-space:pre-wrap}
+.pv-row .v.empty{color:var(--t3)}
+.pv-sec{font-size:12px;color:var(--t3);letter-spacing:.5px;
+        padding:12px 0 4px;border-bottom:1px solid var(--line)}
+.pv-ul{margin:0;padding-left:18px;line-height:1.9;font-size:13px}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="pf-wrap">
+  <div style="margin-bottom:12px">
+    <a class="btn btn-sm" href="{{ U }}/company-profiles">← 公司档案列表</a>
+    <a class="btn btn-sm" href="{{ U }}/talent/company/{{ co.id }}">在人才库里查看 →</a>
+  </div>
+
+  <div class="pf-head">
+    <div class="pf-name">{{ co.name }}</div>
+    <div class="pf-sub">
+      {{ co.industry or '行业未标注' }}
+      {% if co.scale %} · {{ co.scale }}{% endif %}
+      {% if co.short_name %} · 简称 {{ co.short_name }}{% endif %}
+      {% if co.stock_code %} · {{ co.stock_code }}{% endif %}
+      {% if co.parent_name %} · 母公司 {{ co.parent_name }}{% endif %}
+    </div>
+    <div class="pf-tags">
+      {% if co.is_client %}
+      <span class="tag tag-ok">我的客户</span>
+      {% else %}
+      <span class="tag tag-gray">公司档案</span>
+      {% endif %}
+      {% if prof.source == 'ai' %}
+      <span class="tag tag-warn">AI 生成，未人工修订</span>
+      {% elif prof.source == 'ai_edited' %}
+      <span class="tag tag-gray">AI 生成 + 人工修订</span>
+      {% elif prof.source == 'manual' %}
+      <span class="tag tag-info">人工录入</span>
+      {% endif %}
+      {% if prof.confidence %}
+      <span class="tag tag-line">
+        把握：{{ {'high':'高','medium':'中','low':'低','unknown':'未知'}.get(prof.confidence, prof.confidence) }}
+      </span>
+      {% endif %}
+      {% if prof.updated_at %}
+      <span class="tag tag-line">更新于 {{ prof.updated_at.strftime('%Y-%m-%d %H:%M') }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="pf-bar">
+    <button class="btn btn-primary" id="aiBtn" type="button"
+            {{ 'disabled' if not llm_ok }}
+            title="{{ '未配置大模型' if not llm_ok else '按标准模板让 AI 填充空缺字段' }}">
+      AI 按模板填充
+    </button>
+    <button class="btn" id="saveBtn" type="button">保存档案</button>
+    <span class="sp"></span>
+    <span class="pf-msg" id="msg"></span>
+  </div>
+
+  {% if not llm_ok %}
+  <div class="alert alert-warn">
+    未配置大模型，AI 填充不可用。可以先手工填写，到「设置 → 模型接入」配好后再用。
+  </div>
+  {% endif %}
+
+  {% if prof.confidence_note %}
+  <div class="alert alert-info">
+    <b>AI 把握说明：</b>{{ prof.confidence_note }}
+    {% if prof.model %}<span class="t3">（模型：{{ prof.model }}）</span>{% endif %}
+  </div>
+  {% endif %}
+
+  {# ---------- 六段式正文：结构来自模板，不由模型决定 ---------- #}
+  <form id="pfForm">
+    {% for sec in template %}
+    <div class="pf-sec">
+      <div class="pf-sec-h">
+        <span class="t">{{ sec.title }}</span>
+        <span class="d">{{ sec.desc }}</span>
+      </div>
+      <div class="pf-grid">
+        {% for f in sec.fields %}
+        <div class="pf-f {{ 'wide' if f.long }}" data-k="{{ f.key }}">
+          <label for="f-{{ f.key }}">
+            {{ f.label }}
+            <span class="ai-mark" style="display:none">AI</span>
+          </label>
+          {% if f.long %}
+          <textarea id="f-{{ f.key }}" name="{{ f.key }}"
+                    placeholder="{{ f.hint }}">{{ prof[f.key] or '' }}</textarea>
+          {% else %}
+          <input type="text" id="f-{{ f.key }}" name="{{ f.key }}"
+                 value="{{ prof[f.key] or '' }}" placeholder="{{ f.hint }}">
+          {% endif %}
+          <div class="h">{{ f.hint }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+
+    {# ---------- 竞争分析 ---------- #}
+    <div class="pf-sec">
+      <div class="pf-sec-h">
+        <span class="t">七、竞争分析</span>
+        <span class="d">优劣势一条一行，写短句；竞争对手必须是具体公司名</span>
+      </div>
+      <div class="pf-grid">
+        {% for f in list_fields %}
+        <div class="pf-f wide pf-list" data-k="{{ f.key }}">
+          <label for="f-{{ f.key }}">
+            {{ f.label }}
+            <span class="ai-mark" style="display:none">AI</span>
+          </label>
+          <textarea id="f-{{ f.key }}" name="{{ f.key }}"
+                    placeholder="{{ f.hint }}">{{ prof[f.key] or '' }}</textarea>
+          <div class="h">{{ f.hint }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </form>
+
+  {# ---------- 竞争对手 ---------- #}
+  <div class="pf-sec">
+    <div class="pf-sec-h">
+      <span class="t">竞争对手</span>
+      <span class="d">每家都会在 companies 里建档，可以点进去继续完善它自己的档案</span>
+    </div>
+
+    <div class="card card-b" style="margin-top:12px">
+      {% for c in comps %}
+      <div class="cp-row" data-id="{{ c.id }}">
+        <div class="nm">
+          <a href="{{ U }}/company-profiles/{{ c.id }}">{{ c.name }}</a>
+          {% if c.has_profile %}
+          <span class="tag tag-ok" style="margin-left:4px">已有档案</span>
+          {% else %}
+          <span class="tag tag-gray" style="margin-left:4px">未建档</span>
+          {% endif %}
+        </div>
+        <div class="nt">{{ c.note or '—' }}</div>
+        <div class="act">
+          <button class="btn btn-sm" type="button"
+                  onclick="rmCompetitor({{ c.id }})">解除</button>
+        </div>
+      </div>
+      {% else %}
+      <div class="t3" style="font-size:13px;padding:8px 0">
+        还没有登记竞争对手。用上面的「AI 按模板填充」会自动带出，也可以手工添加。
+      </div>
+      {% endfor %}
+
+      <div class="cp-add">
+        <input type="text" id="newCompName" placeholder="竞争对手公司全称" spellcheck="false">
+        <input type="text" id="newCompNote" placeholder="在哪块业务上抢单（一句话）" spellcheck="false">
+        <button class="btn" type="button" onclick="addCompetitor()">添加</button>
+      </div>
+    </div>
+
+    {% if rivals %}
+    <div style="margin-top:12px;font-size:12.5px;color:var(--t3);line-height:1.8">
+      反向关联：{{ rivals|map(attribute='name')|join('、') }} 把本公司列为竞争对手。
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{# ---------- AI 预览弹层 ---------- #}
+<div class="pv-mask" id="pvMask">
+  <div class="pv">
+    <div class="pv-h">
+      <span class="t">AI 填充预览</span>
+      <span class="pv-conf" id="pvConf"></span>
+      <button class="btn btn-sm" type="button" onclick="closePv()">关闭</button>
+    </div>
+    <div class="pv-b">
+      <div id="pvWarn"></div>
+      <div id="pvBody"></div>
+    </div>
+    <div class="pv-f">
+      <button class="btn btn-primary" type="button" onclick="applyPv()">填入表单</button>
+      <button class="btn" type="button" onclick="closePv()">取消</button>
+      <span class="t3" style="font-size:12px">
+        勾选框控制是否填入。已有人工内容的字段默认不勾，避免被模型改写。
+      </span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+var CID = {{ co.id }};
+var TEMPLATE = {{ template | tojson }};
+var LIST_FIELDS = {{ list_fields | tojson }};
+var _pv = null;
+
+function say(text, kind){
+  var el = document.getElementById('msg');
+  var color = kind === 'ok' ? 'var(--ok)' : (kind === 'err' ? 'var(--risk)' : 'var(--t2)');
+  el.innerHTML = '<span style="color:' + color + '">' + text + '</span>';
+}
+function esc(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+function post(url, obj){
+  return fetch('{{ U }}' + url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(obj)
+  }).then(function(r){ return r.json(); });
+}
+
+/* ---------- AI 填充 ---------- */
+document.getElementById('aiBtn').addEventListener('click', function(){
+  var b = this;
+  b.disabled = true; b.textContent = '生成中…';
+  say('正在按模板生成，通常需要 10–30 秒…', '');
+  post('/api/company-profile-ai', {company_id: CID}).then(function(d){
+    b.disabled = false; b.textContent = 'AI 按模板填充';
+    if (!d.ok){ say(d.error || '生成失败', 'err'); return; }
+    _pv = d.data;
+    renderPv(_pv);
+    say('已生成，请核对后填入。', 'ok');
+  }).catch(function(ex){
+    b.disabled = false; b.textContent = 'AI 按模板填充';
+    say('网络异常：' + ex, 'err');
+  });
+});
+
+function renderPv(d){
+  var conf = d.confidence || 'unknown';
+  var cn = {high:'把握高', medium:'中等把握', low:'把握低', unknown:'不了解'}[conf] || conf;
+  var el = document.getElementById('pvConf');
+  el.textContent = cn;
+  el.className = 'pv-conf tag ' + (
+    conf === 'high' ? 'tag-ok' : (conf === 'medium' ? 'tag-warn' : 'tag-risk'));
+
+  var warn = '';
+  if (conf === 'unknown' || conf === 'low'){
+    warn = '<div class="alert alert-risk">大模型对这家公司把握不大，以下多为推测。' +
+           '请核对官网或工商信息后再填入。</div>';
+  } else if (conf === 'medium'){
+    warn = '<div class="alert alert-warn">以下为模型依据公开资料的推断，' +
+           '数字类字段（人数、营收、注册资本）建议二次核对。</div>';
+  }
+  if (d.confidence_note){
+    warn += '<div class="alert alert-info">' + esc(d.confidence_note) + '</div>';
+  }
+  document.getElementById('pvWarn').innerHTML = warn;
+
+  var existing = d._existing || {};
+  var html = '';
+  TEMPLATE.forEach(function(sec){
+    html += '<div class="pv-sec">' + esc(sec.title) + '</div>';
+    sec.fields.forEach(function(f){
+      var v = d[f.key];
+      var has = v && String(v).trim();
+      var had = existing[f.key] && String(existing[f.key]).trim();
+      html += '<div class="pv-row">' +
+        '<span class="k">' + esc(f.label) + '</span>' +
+        '<span class="v' + (has ? '' : ' empty') + '">' +
+          (has ? esc(v) : '（模型未给出）') +
+          (had ? '<div class="t3" style="font-size:11.5px;margin-top:3px">' +
+                 '现有：' + esc(existing[f.key]) + '</div>' : '') +
+        '</span>' +
+        (has ? '<input type="checkbox" data-k="' + f.key + '"' +
+               (had ? '' : ' checked') + '>' : '<span></span>') +
+      '</div>';
+    });
+  });
+
+  LIST_FIELDS.forEach(function(f){
+    var arr = d[f.key] || [];
+    html += '<div class="pv-sec">' + esc(f.label) + '</div>';
+    if (!arr.length){
+      html += '<div class="pv-row"><span class="k">—</span>' +
+              '<span class="v empty">（模型未给出）</span><span></span></div>';
+      return;
+    }
+    html += '<div class="pv-row"><span class="k">' + esc(f.label) + '</span>' +
+            '<span class="v"><ul class="pv-ul">' +
+            arr.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') +
+            '</ul></span>' +
+            '<input type="checkbox" data-k="' + f.key + '" checked></div>';
+  });
+
+  var comps = d.competitors || [];
+  html += '<div class="pv-sec">竞争对手（保存时自动建档）</div>';
+  if (!comps.length){
+    html += '<div class="pv-row"><span class="k">—</span>' +
+            '<span class="v empty">（模型未给出）</span><span></span></div>';
+  } else {
+    html += '<div class="pv-row"><span class="k">公司名</span><span class="v">' +
+      comps.map(function(c){
+        return '<div>' + esc(c.name) +
+          (c.exists ? ' <span class="tag tag-ok">库中已有</span>'
+                    : ' <span class="tag tag-gray">将新建档</span>') +
+          (c.note ? '<div class="t3" style="font-size:12px">' +
+                    esc(c.note) + '</div>' : '') + '</div>';
+      }).join('') + '</span>' +
+      '<input type="checkbox" data-k="__comps" checked></div>';
+  }
+
+  document.getElementById('pvBody').innerHTML = html;
+  document.getElementById('pvMask').classList.add('on');
+}
+
+function closePv(){
+  document.getElementById('pvMask').classList.remove('on');
+}
+
+function markAi(k){
+  var box = document.querySelector('.pf-f[data-k="' + k + '"]');
+  if (!box) return;
+  box.classList.add('ai-filled');
+  var m = box.querySelector('.ai-mark');
+  if (m) m.style.display = 'inline-block';
+}
+
+function applyPv(){
+  if (!_pv) return;
+  var n = 0;
+  document.querySelectorAll('#pvBody input[type=checkbox]').forEach(function(b){
+    if (!b.checked) return;
+    var k = b.dataset.k;
+    if (k === '__comps'){
+      _pv._comps_apply = true;
+      return;
+    }
+    var el = document.getElementById('f-' + k);
+    if (!el) return;
+    var v = _pv[k];
+    el.value = Array.isArray(v) ? v.join('\n') : (v || '');
+    markAi(k);
+    n++;
+  });
+  closePv();
+  say('已填入 ' + n + ' 项（蓝色边条 = AI 填的）。核对后点「保存档案」。', 'ok');
+}
+
+/* ---------- 竞争对手增删 ---------- */
+function addCompetitor(){
+  var nm = document.getElementById('newCompName').value.trim();
+  var nt = document.getElementById('newCompNote').value.trim();
+  if (!nm){ say('先填竞争对手公司全称', 'err'); return; }
+  _pendingComps = _pendingComps || [];
+  _pendingComps.push({name: nm, note: nt});
+  document.getElementById('newCompName').value = '';
+  document.getElementById('newCompNote').value = '';
+  say('已加入待保存列表（' + _pendingComps.length + ' 家），点「保存档案」生效。', 'ok');
+  renderPendingComps();
+}
+
+var _pendingComps = [];
+function renderPendingComps(){
+  var box = document.getElementById('pendingComps');
+  if (!box){
+    box = document.createElement('div');
+    box.id = 'pendingComps';
+    box.style.cssText = 'margin-top:10px;font-size:12.5px;color:var(--t2)';
+    var add = document.querySelector('.cp-add');
+    add.parentNode.insertBefore(box, add.nextSibling);
+  }
+  if (!_pendingComps.length){ box.innerHTML = ''; return; }
+  box.innerHTML = '待保存：' + _pendingComps.map(function(c, i){
+    return esc(c.name) + ' <a href="javascript:void(0)" onclick="dropPending(' + i +
+           ')" style="color:var(--risk)">移除</a>';
+  }).join('、');
+}
+function dropPending(i){
+  _pendingComps.splice(i, 1);
+  renderPendingComps();
+}
+
+function rmCompetitor(compId){
+  if (!confirm('解除与这家公司的竞争对手关联？（公司档案本身不会被删除）')) return;
+  post('/api/company-competitor-remove',
+       {company_id: CID, competitor_id: compId}).then(function(d){
+    if (!d.ok){ say(d.error || '解除失败', 'err'); return; }
+    var row = document.querySelector('.cp-row[data-id="' + compId + '"]');
+    if (row) row.remove();
+    say('已解除关联。', 'ok');
+  });
+}
+
+/* ---------- 保存 ---------- */
+document.getElementById('saveBtn').addEventListener('click', function(){
+  var b = this;
+  var fields = {};
+  TEMPLATE.forEach(function(sec){
+    sec.fields.forEach(function(f){
+      var el = document.getElementById('f-' + f.key);
+      if (el) fields[f.key] = el.value;
+    });
+  });
+  LIST_FIELDS.forEach(function(f){
+    var el = document.getElementById('f-' + f.key);
+    if (el) fields[f.key] = el.value;
+  });
+
+  /* 竞争对手：页面上已有的 + 待添加的 + AI 预览勾选的 */
+  var comps = [];
+  document.querySelectorAll('.cp-row').forEach(function(row){
+    comps.push({
+      name: row.querySelector('.nm a').textContent.trim(),
+      note: row.querySelector('.nt').textContent.trim()
+    });
+  });
+  (_pendingComps || []).forEach(function(c){ comps.push(c); });
+  if (_pv && _pv._comps_apply){
+    (_pv.competitors || []).forEach(function(c){
+      comps.push({name: c.name, note: c.note || ''});
+    });
+  }
+
+  /* 来源：只要有字段是 AI 填的，就标 ai_edited（人工已核对过内容） */
+  var anyAi = document.querySelectorAll('.pf-f.ai-filled').length > 0;
+  var source = anyAi ? 'ai_edited' : ({{ (prof.source or 'manual') | tojson }});
+
+  b.disabled = true; b.textContent = '保存中…';
+  post('/api/company-profile-save', {
+    company_id: CID, fields: fields, competitors: comps,
+    source: source,
+    confidence: _pv ? _pv.confidence : null,
+    confidence_note: _pv ? _pv.confidence_note : null,
+    model: _pv ? _pv._model : null
+  }).then(function(d){
+    b.disabled = false; b.textContent = '保存档案';
+    if (!d.ok){ say(d.error || '保存失败', 'err'); return; }
+    /* 新建档的竞争对手数量带在地址上，刷新后还能提示一次 */
+    var qs = '?saved=1';
+    if (d.created && d.created.length){
+      qs += '&created=' + encodeURIComponent(d.created.join('、'));
+    }
+    location.href = '{{ U }}/company-profiles/' + CID + qs;
+  }).catch(function(ex){
+    b.disabled = false; b.textContent = '保存档案';
+    say('网络异常：' + ex, 'err');
+  });
+});
+
+{% if saved %}
+say('档案已保存。', 'ok');
+{% endif %}
+{% if created %}
+say('同时新建了 {{ created }} 的公司档案。', 'ok');
+{% endif %}
+</script>
+{% endblock %}

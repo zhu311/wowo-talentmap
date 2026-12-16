@@ -522,6 +522,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/create-subsidiaries":
             return self.api_create_subsidiaries(conn, actor, f)
 
+        if path == "/api/company-profile-ai":
+            return self.api_company_profile_ai(conn, actor, f)
+
+        if path == "/api/company-profile-save":
+            return self.api_company_profile_save(conn, actor, f)
+
+        if path == "/api/company-competitor-remove":
+            return self.api_company_competitor_remove(conn, actor, f)
+
         if path == "/api/advance":
             pc_id = int(f.get("pc_id") or 0)
             to_stage = (f.get("to_stage") or "").strip()
@@ -1887,6 +1896,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page_password(conn, actor, g)
         if head == "dicts":
             return self.page_dicts(conn, actor, g)
+        if head == "company-profiles":
+            if len(parts) > 1:
+                return self.page_company_profile(conn, actor, parts[1], g)
+            return self.page_company_profiles(conn, actor, g)
         if head == "audit":
             return self.page_audit(conn, actor, g)
 
@@ -2248,9 +2261,16 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 back_person = None
 
+        # 有没有深度档案：决定入口按钮上要不要标「已建档」。
+        # 单独查一次，而不是 JOIN 进上面的公司查询——上面那条还要给
+        # 母子公司用，混进来容易列名打架。
+        has_profile = bool(q(conn, "SELECT 1 FROM company_profiles "
+                                   "WHERE company_id=%s", (cid,), one=True))
+
         return self.send_html(render("company_detail.html", user=actor,
                                      nav="talent", co=co, subs=subs,
                                      current=current, past=past,
+                                     has_profile=has_profile,
                                      back_person=back_person,
                                      f=self._talent_filter(g),
                                      tree=self._talent_tree(
@@ -2263,6 +2283,310 @@ class Handler(BaseHTTPRequestHandler):
                        WHERE table_schema='public' AND table_name=%s
                          AND column_name=%s""", (table, col), one=True)
         return bool(r)
+
+    # ---------- 页面：公司档案（设置入口） ----------
+    def page_company_profiles(self, conn, actor, g):
+        """公司档案列表：从设置页进来，集中维护所有公司的深度档案。
+
+        为什么单独开一页而不是塞进设置页：档案是业务数据（一家公司一屏正文），
+        塞进设置页会把「系统配置」和「业务内容」搅在一起。
+        设置页只放入口。
+        """
+        if not actor["perms"].get("edit"):
+            return self.send_html(
+                render("error.html", user=actor, code=403,
+                       message="公司档案维护需要编辑权限。"), 403)
+
+        kw = (g.get("keyword") or "").strip()
+        only = (g.get("only") or "").strip()   # all / has / none
+
+        where = ["1=1"]
+        params = []
+        if kw:
+            where.append("(c.name ILIKE %s OR c.short_name ILIKE %s)")
+            params += ["%%%s%%" % kw, "%%%s%%" % kw]
+        if only == "has":
+            where.append("p.company_id IS NOT NULL")
+        elif only == "none":
+            where.append("p.company_id IS NULL")
+
+        rows = q(conn, f"""
+            SELECT c.id, c.name, c.short_name, c.industry, c.is_client,
+                   (p.company_id IS NOT NULL) AS has_profile,
+                   p.updated_at AS profile_updated_at,
+                   p.source AS profile_source,
+                   p.confidence AS profile_confidence,
+                   (SELECT count(*) FROM company_competitors cc
+                    WHERE cc.company_id=c.id) AS n_competitors,
+                   (SELECT count(*) FROM persons x
+                    WHERE x.current_company_id=c.id AND x.deleted_at IS NULL
+                      AND x.merged_into IS NULL) AS n_person
+            FROM companies c
+            LEFT JOIN company_profiles p ON p.company_id=c.id
+            WHERE {' AND '.join(where)}
+            ORDER BY (p.company_id IS NOT NULL) DESC,
+                     (p.updated_at IS NULL), p.updated_at DESC NULLS LAST,
+                     c.name
+            LIMIT 500
+        """, params)
+
+        stats = q(conn, """
+            SELECT count(*) AS n_company,
+                   (SELECT count(*) FROM company_profiles) AS n_profile,
+                   (SELECT count(*) FROM company_competitors) AS n_link
+            FROM companies
+        """, one=True)
+
+        return self.send_html(render("company_profiles.html", user=actor,
+                                     nav="settings", rows=rows,
+                                     stats=stats, keyword=kw, only=only,
+                                     llm_ok=llm_ready()))
+
+    def page_company_profile(self, conn, actor, cid, g):
+        """单家公司的档案详情与编辑页。"""
+        if not actor["perms"].get("edit"):
+            return self.send_html(
+                render("error.html", user=actor, code=403,
+                       message="公司档案维护需要编辑权限。"), 403)
+
+        try:
+            cid = int(cid)
+        except (TypeError, ValueError):
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="公司不存在"), 404)
+
+        co = q(conn, """SELECT c.*, pa.name AS parent_name
+                        FROM companies c
+                        LEFT JOIN companies pa ON pa.id=c.parent_id
+                        WHERE c.id=%s""", (cid,), one=True)
+        if not co:
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="公司不存在"), 404)
+
+        prof = q(conn, "SELECT * FROM company_profiles WHERE company_id=%s",
+                 (cid,), one=True) or {}
+
+        comps = q(conn, """
+            SELECT cc.competitor_id AS id, cc.note, c.name, c.short_name,
+                   c.industry, c.is_client,
+                   (cp.company_id IS NOT NULL) AS has_profile
+            FROM company_competitors cc
+            JOIN companies c ON c.id = cc.competitor_id
+            LEFT JOIN company_profiles cp ON cp.company_id = c.id
+            WHERE cc.company_id=%s
+            ORDER BY c.name
+        """, (cid,))
+
+        # 反向：谁把这家公司列为竞争对手
+        rivals = q(conn, """
+            SELECT cc.company_id AS id, cc.note, c.name
+            FROM company_competitors cc
+            JOIN companies c ON c.id = cc.company_id
+            WHERE cc.competitor_id=%s
+            ORDER BY c.name
+        """, (cid,))
+
+        return self.send_html(render("company_profile.html", user=actor,
+                                     nav="settings", co=co, prof=prof,
+                                     comps=comps, rivals=rivals,
+                                     template=ai.PROFILE_TEMPLATE if ai else [],
+                                     list_fields=(ai.PROFILE_LIST_FIELDS
+                                                  if ai else []),
+                                     llm_ok=llm_ready(),
+                                     saved=(g.get("saved") == "1"),
+                                     created=(g.get("created") or "").strip()))
+
+    def api_company_profile_ai(self, conn, actor, f):
+        """调大模型生成公司档案，返回预览，不直接落库。
+
+        和客户补全同一个思路：模型是回忆不是查询，结果可能过时或错。
+        让用户先看到置信度、确认后再写库，避免把幻觉灌进档案。
+        """
+        if not actor["perms"].get("edit"):
+            return self.send_json({"ok": False, "error": "无编辑权限"}, 403)
+        if not llm_ready():
+            return self.send_json({
+                "ok": False,
+                "error": "未配置大模型，无法自动生成。可手工填写。"}, 503)
+
+        try:
+            cid = int(f.get("company_id") or 0)
+        except (TypeError, ValueError):
+            return self.send_json({"ok": False, "error": "公司 ID 无效"}, 400)
+        co = q(conn, "SELECT id, name FROM companies WHERE id=%s", (cid,),
+               one=True)
+        if not co:
+            return self.send_json({"ok": False, "error": "公司不存在"}, 404)
+
+        existing = q(conn, "SELECT * FROM company_profiles WHERE company_id=%s",
+                     (cid,), one=True) or {}
+
+        opts = [r["name"] for r in q(conn, """
+            SELECT name FROM industries WHERE is_active=true
+            ORDER BY level, sort_order, name
+        """)]
+
+        try:
+            data = ai.research_company(co["name"], existing=existing,
+                                       industry_options=opts)
+        except Exception as e:
+            traceback.print_exc()
+            return self.send_json({"ok": False,
+                                   "error": f"大模型调用失败：{e}"}, 502)
+
+        # 竞争对手：标出库里是否已有同名公司，前端据此提示「建档 / 关联已有」
+        comps = []
+        for c in data.get("competitors") or []:
+            nm = (c.get("name") or "").strip()
+            if not nm:
+                continue
+            norm = re.sub(r"[（(][^）)]*[）)]", "", nm).strip()
+            hit = q(conn, """SELECT id, name FROM companies
+                             WHERE name=%s
+                                OR regexp_replace(name,'[（(][^）)]*[）)]','','g')=%s
+                             LIMIT 1""", (nm, norm), one=True)
+            comps.append({"name": nm, "note": c.get("note") or "",
+                          "company_id": hit["id"] if hit else None,
+                          "exists": bool(hit)})
+        data["competitors"] = comps
+
+        # 标出哪些字段已经有人工填写的值：前端默认不勾选，避免覆盖人工内容
+        data["_existing"] = {k: existing.get(k) for k in
+                             (ai.PROFILE_FIELDS if ai else [])}
+
+        B.audit(conn, actor["id"], actor["username"], "research_company",
+                "company", cid, self.client_ip(), self.ua(),
+                {"name": co["name"], "confidence": data.get("confidence")})
+        conn.commit()
+
+        return self.send_json({"ok": True, "data": data,
+                               "model": data.get("_model")})
+
+    def api_company_profile_save(self, conn, actor, f):
+        """保存公司档案。只写前端传上来的字段，没传的不动。
+
+        竞争对手同时处理：库里没有的公司自动建档（is_client=false，
+        绝不能因为是竞争对手就变成客户），再写关联。
+        """
+        if not actor["perms"].get("edit"):
+            return self.send_json({"ok": False, "error": "无编辑权限"}, 403)
+
+        try:
+            cid = int(f.get("company_id") or 0)
+        except (TypeError, ValueError):
+            return self.send_json({"ok": False, "error": "公司 ID 无效"}, 400)
+        co = q(conn, "SELECT id, name FROM companies WHERE id=%s", (cid,),
+               one=True)
+        if not co:
+            return self.send_json({"ok": False, "error": "公司不存在"}, 404)
+
+        fields = f.get("fields") or {}
+        if not isinstance(fields, dict):
+            return self.send_json({"ok": False, "error": "参数格式错误"}, 400)
+
+        allowed = set(ai.PROFILE_FIELDS if ai else []) | {"strengths",
+                                                          "weaknesses"}
+
+        # 值分两类记：带参数的（col, value）和不带参数的（col, SQL 表达式，
+        # 比如 now()）。以前只用 sets 记字符串，再靠 split("=") 拆列名拼
+        # INSERT，一旦混进 now() 这种没有参数值的表达式，占位符和参数个数
+        # 就对不上，直接 IndexError 500。分开记就不可能再错位。
+        pairs = []      # [(col, value)]
+        exprs = []      # [(col, "now()")]
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            v = ("" if v is None else str(v)).strip()
+            pairs.append((k, v or None))
+
+        source = (f.get("source") or "manual").strip()
+        if source not in ("manual", "ai", "ai_edited"):
+            source = "manual"
+        pairs.append(("source", source))
+        if source in ("ai", "ai_edited"):
+            pairs.append(("confidence",
+                          (f.get("confidence") or "")[:16] or None))
+            pairs.append(("confidence_note",
+                          (f.get("confidence_note") or "")[:500] or None))
+            pairs.append(("model", (f.get("model") or "")[:64] or None))
+            exprs.append(("generated_at", "now()"))
+        pairs.append(("updated_by", actor["id"]))
+        exprs.append(("updated_at", "now()"))
+
+        exists = q(conn, "SELECT 1 FROM company_profiles WHERE company_id=%s",
+                   (cid,), one=True)
+        if exists:
+            sets = [f"{c}=%s" for c, _ in pairs] + [f"{c}={e}" for c, e in exprs]
+            q(conn, f"UPDATE company_profiles SET {', '.join(sets)} "
+                    f"WHERE company_id=%s", [v for _, v in pairs] + [cid])
+        else:
+            cols = [c for c, _ in pairs] + [c for c, _ in exprs]
+            vals = [v for _, v in pairs]
+            ph = ["%s"] * len(pairs) + [e for _, e in exprs]
+            q(conn, f"INSERT INTO company_profiles (company_id, {', '.join(cols)}) "
+                    f"VALUES (%s, {', '.join(ph)})", [cid] + vals)
+
+        # 竞争对手：整体替换这份关联表
+        created, linked = [], []
+        if isinstance(f.get("competitors"), list):
+            q(conn, "DELETE FROM company_competitors WHERE company_id=%s",
+              (cid,))
+            for it in f["competitors"][:30]:
+                if isinstance(it, str):
+                    nm, note = it.strip(), ""
+                elif isinstance(it, dict):
+                    nm = (it.get("name") or "").strip()
+                    note = (it.get("note") or "").strip()
+                else:
+                    continue
+                if not nm:
+                    continue
+                nm = nm[:255]
+                norm = re.sub(r"[（(][^）)]*[）)]", "", nm).strip()
+                hit = q(conn, """SELECT id FROM companies
+                                 WHERE name=%s
+                                    OR regexp_replace(name,'[（(][^）)]*[）)]','','g')=%s
+                                 LIMIT 1""", (nm, norm), one=True)
+                if hit:
+                    comp_id = hit["id"]
+                    linked.append(nm)
+                else:
+                    row = q(conn, """INSERT INTO companies (name, note, is_client)
+                                     VALUES (%s,%s,false) RETURNING id""",
+                            (nm, "公司档案的竞争对手"), one=True)
+                    comp_id = row["id"]
+                    created.append(nm)
+                if comp_id == cid:
+                    continue
+                q(conn, """INSERT INTO company_competitors
+                           (company_id, competitor_id, note)
+                           VALUES (%s,%s,%s)
+                           ON CONFLICT (company_id, competitor_id)
+                           DO UPDATE SET note=EXCLUDED.note""",
+                  (cid, comp_id, note[:200] or None))
+
+        B.audit(conn, actor["id"], actor["username"], "save_company_profile",
+                "company", cid, self.client_ip(), self.ua(),
+                {"name": co["name"], "source": source,
+                 "competitors_created": len(created)})
+        conn.commit()
+
+        return self.send_json({"ok": True, "created": created,
+                               "linked": linked})
+
+    def api_company_competitor_remove(self, conn, actor, f):
+        """解除一条竞争对手关联（不删公司档案本身）。"""
+        if not actor["perms"].get("edit"):
+            return self.send_json({"ok": False, "error": "无编辑权限"}, 403)
+        try:
+            cid = int(f.get("company_id") or 0)
+            comp_id = int(f.get("competitor_id") or 0)
+        except (TypeError, ValueError):
+            return self.send_json({"ok": False, "error": "参数无效"}, 400)
+        q(conn, """DELETE FROM company_competitors
+                   WHERE company_id=%s AND competitor_id=%s""", (cid, comp_id))
+        conn.commit()
+        return self.send_json({"ok": True})
 
     def _back_qs(self, g, skip=()):
         """「返回上一级」要带回的查询串。

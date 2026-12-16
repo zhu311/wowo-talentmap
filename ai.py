@@ -668,3 +668,258 @@ def enrich_company(name, industry_options=None):
     data["_usage"] = usage
     data["_model"] = model
     return data
+
+
+# ============================================================
+# 公司深度档案：标准模板 + AI 格式化填充
+# ============================================================
+
+PROFILE_VERSION = "v1.0-20261216"
+
+# 档案模板是唯一事实来源：页面渲染、AI 提示词、落库字段全部从这一份结构生成。
+# 改模板 = 同时改三处，不会出现「页面上有字段、模型不填」或反过来。
+#
+# 每段是一组字段；field 的 key 必须与 company_profiles 表的列名一致。
+#   label  页面上显示的中文名
+#   hint   填写要求，同时喂给模型当字段说明
+#   long   True = 多行文本框（适合一段话），False = 单行
+PROFILE_TEMPLATE = [
+    {
+        "key": "basic",
+        "title": "一、基础信息",
+        "desc": "工商登记口径",
+        "fields": [
+            {"key": "former_name", "label": "曾用名", "long": False,
+             "hint": "工商变更前的旧名称，没有则留空"},
+            {"key": "founded_date", "label": "成立时间", "long": False,
+             "hint": "如 2000年8月16日"},
+            {"key": "legal_person", "label": "法定代表人", "long": False,
+             "hint": "自然人姓名"},
+            {"key": "registered_capital", "label": "注册资本", "long": False,
+             "hint": "含实缴情况，如 1052.63万元（已实缴）"},
+            {"key": "reg_address", "label": "注册地址", "long": False,
+             "hint": "工商登记地址"},
+            {"key": "company_status", "label": "企业状态", "long": False,
+             "hint": "如 存续/开业"},
+        ],
+    },
+    {
+        "key": "positioning",
+        "title": "二、行业定位",
+        "desc": "这家公司到底做什么、怎么赚钱",
+        "fields": [
+            {"key": "industry_detail", "label": "所属行业", "long": False,
+             "hint": "写细分口径，如 科技推广和应用服务业/生物样本行业"},
+            {"key": "positioning", "label": "核心定位", "long": True,
+             "hint": "一句话说清它在产业链里的位置"},
+            {"key": "business_model", "label": "业务模式", "long": True,
+             "hint": "靠什么赚钱：卖产品、做服务、还是整体方案"},
+        ],
+    },
+    {
+        "key": "strength",
+        "title": "三、公司规模与实力",
+        "desc": "数字与资质，猎头判断公司量级的依据",
+        "fields": [
+            {"key": "headcount_note", "label": "人员规模", "long": True,
+             "hint": "工商年报与招聘平台口径常打架，两个都写并注明来源"},
+            {"key": "revenue_note", "label": "营收规模", "long": False,
+             "hint": "必须带年份，如 2024年约3205万元"},
+            {"key": "qualifications", "label": "资质荣誉", "long": True,
+             "hint": "高新、专精特新、奖项等"},
+            {"key": "ip_assets", "label": "知识产权", "long": False,
+             "hint": "商标/专利/软著数量"},
+        ],
+    },
+    {
+        "key": "business",
+        "title": "四、主营业务与产品",
+        "desc": "具体卖什么，候选人面试前该知道的",
+        "fields": [
+            {"key": "products_hardware", "label": "硬件与耗材", "long": True,
+             "hint": "实体产品线"},
+            {"key": "products_software", "label": "软件系统", "long": True,
+             "hint": "自研或代理的软件"},
+            {"key": "services", "label": "专业服务", "long": True,
+             "hint": "实施、咨询、运维等"},
+        ],
+    },
+    {
+        "key": "equity",
+        "title": "五、股权与集团背景",
+        "desc": "背后是谁，决定了它的资源与天花板",
+        "fields": [
+            {"key": "group_background", "label": "集团背景", "long": True,
+             "hint": "是否隶属某集团、能用集团的什么资源"},
+            {"key": "shareholders", "label": "主要股东", "long": True,
+             "hint": "股东名称及持股比例"},
+        ],
+    },
+    {
+        "key": "standing",
+        "title": "六、行业地位与客户基础",
+        "desc": "在行业里排第几、谁在买它的东西",
+        "fields": [
+            {"key": "market_position", "label": "行业地位", "long": True,
+             "hint": "是否首家/头部、参与过什么标准制定"},
+            {"key": "client_base", "label": "客户基础", "long": True,
+             "hint": "客户数量与类型，带数字"},
+        ],
+    },
+]
+
+# 展平后的字段清单：落库、校验、前端渲染都用它
+PROFILE_FIELDS = [f["key"] for sec in PROFILE_TEMPLATE for f in sec["fields"]]
+
+# 竞争分析不在六段正文里，单独一块
+PROFILE_LIST_FIELDS = [
+    {"key": "strengths", "label": "核心优势",
+     "hint": "一条一行，每条不超过 25 字，陈述句，不要铺垫"},
+    {"key": "weaknesses", "label": "核心劣势",
+     "hint": "一条一行，每条不超过 25 字。必填，只写优点对猎头没用"},
+]
+
+
+def _profile_json_schema():
+    """把模板翻译成给模型的 JSON 结构说明。
+
+    模型看到的字段名、顺序、填写要求全部来自模板，
+    所以模板改了，提示词自动跟着改，不会两处不一致。
+    """
+    lines = ["{"]
+    for sec in PROFILE_TEMPLATE:
+        lines.append(f'  // {sec["title"]}')
+        for f in sec["fields"]:
+            lines.append(f'  "{f["key"]}": "{f["label"]}。{f["hint"]}。无则 null",')
+        lines.append("")
+    lines.append('  // 竞争对手：必须给公司全称，不要写「国内同行」这类模糊说法')
+    lines.append('  "competitors": [')
+    lines.append('    {"name": "竞争对手公司全称", '
+                 '"note": "在哪块业务上直接抢单，一句话"}')
+    lines.append('  ],')
+    for f in PROFILE_LIST_FIELDS:
+        lines.append(f'  // {f["label"]}：{f["hint"]}')
+        lines.append(f'  "{f["key"]}": ["一条一行"],')
+    lines.append("")
+    lines.append('  "confidence": "high / medium / low / unknown",')
+    lines.append('  "confidence_note": "一句话说明把握程度"')
+    lines.append("}")
+    return "\n".join(lines)
+
+
+PROFILE_SYSTEM = """你是猎头行业的企业研究顾问。给定一家公司，按下面固定的档案模板逐项填写内容。
+
+## 硬性要求
+
+1. **只能填你有把握的信息。** 不确定就填 null，绝对不要编造。
+2. 数字（人数、营收、注册资本、专利数）只在确有公开依据时填，否则 null。
+3. **字段结构是固定的，不要新增、改名或合并字段。** 模板里没有的信息不要塞进别的字段。
+4. **竞争对手必须给公司全称**，不要写「国内同行」「某进口品牌」这类模糊说法。
+   想不出具体公司名就少给几个，不要凑数。
+5. **优势与劣势要简单直接**：每条一行、不超过 25 字、陈述句，不要铺垫和修饰。
+   写「冻存管国产化率高」，不写「在国产替代浪潮中具备一定的先发优势」。
+6. 劣势必填。只会写优点的档案对猎头没用——找不到短板就没法判断候选人
+   来了会不会踩坑。确实想不出才给空数组。
+7. 如果你完全没听说过这家公司，所有字段填 null，competitors 给空数组，
+   confidence 给 "unknown"。
+
+## 输出格式（严格 JSON，字段名必须与模板一致）
+
+__SCHEMA__
+"""
+
+
+def _build_profile_system():
+    return PROFILE_SYSTEM.replace("__SCHEMA__", _profile_json_schema())
+
+
+def research_company(name, existing=None, industry_options=None):
+    """按标准模板让大模型填充公司档案内容。
+
+    模板由 PROFILE_TEMPLATE 定义，模型只负责往字段里填内容，
+    不决定结构——这样页面、AI、数据库三处永远对得上。
+
+    existing 传入当前已填内容：人工写好的字段在提示词里标为「已确认」，
+    模型只补空缺，不会把人工内容改掉。
+
+    注意：模型是回忆不是联网查询，所以返回里强制带 confidence，
+    调用方必须把置信度一并展示，不能把推断当事实写进库。
+    """
+    opts = ""
+    if industry_options:
+        opts = ("\n\n## 可选行业清单（industry_detail 可参考，"
+                "但允许写更细的口径）\n" + "、".join(industry_options))
+
+    known = ""
+    if existing:
+        label_of = {f["key"]: f["label"]
+                    for sec in PROFILE_TEMPLATE for f in sec["fields"]}
+        lines = []
+        for k in PROFILE_FIELDS:
+            v = existing.get(k) if isinstance(existing, dict) else None
+            v = (v or "").strip() if isinstance(v, str) else ""
+            if v:
+                lines.append("- %s（%s）：%s" % (label_of.get(k, k), k, v))
+        if lines:
+            known = ("\n\n## 已确认的现有信息（这些字段保持原样，不要改写，"
+                     "只补空缺）\n" + "\n".join(lines))
+
+    prompt = f"公司名称：{name}{opts}{known}\n\n请按模板逐项填写，输出 JSON。"
+
+    # 档案正文比短字段长得多，2048 token 会被截断
+    text, usage, model = call_llm(prompt, system=_build_profile_system(),
+                                  json_mode=True, max_tokens=8192)
+    data = _loads_lenient(text)
+
+    # 归一：模板字段全部存在、都是字符串、去首尾空白
+    for k in PROFILE_FIELDS:
+        v = data.get(k)
+        if v is None:
+            data[k] = None
+            continue
+        if not isinstance(v, str):
+            v = str(v)
+        v = v.strip()
+        data[k] = v or None
+
+    def _clean_list(key, maxlen=60, maxitems=12):
+        raw = data.get(key)
+        out = []
+        if isinstance(raw, list):
+            for it in raw:
+                if isinstance(it, str):
+                    s = it.strip()
+                elif isinstance(it, dict):
+                    s = (it.get("text") or it.get("name") or "").strip()
+                else:
+                    continue
+                # 一条一行：模型偶尔会把多条塞进一个字符串
+                for part in s.splitlines():
+                    part = part.strip().lstrip("-·•*").strip()
+                    if part and part not in out:
+                        out.append(part[:maxlen])
+        data[key] = out[:maxitems]
+
+    _clean_list("strengths")
+    _clean_list("weaknesses")
+
+    comps, seen = [], set()
+    raw = data.get("competitors")
+    if isinstance(raw, list):
+        for it in raw:
+            if isinstance(it, str):
+                nm, note = it.strip(), ""
+            elif isinstance(it, dict):
+                nm = (it.get("name") or "").strip()
+                note = (it.get("note") or "").strip()
+            else:
+                continue
+            if nm and nm not in seen:
+                seen.add(nm)
+                comps.append({"name": nm[:255], "note": note[:200]})
+    data["competitors"] = comps[:20]
+
+    data["_usage"] = usage
+    data["_model"] = model
+    data["_version"] = PROFILE_VERSION
+    return data
