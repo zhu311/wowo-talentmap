@@ -330,6 +330,26 @@ done
 **Q：简历解析/智能匹配按钮是灰的？**
 没配 `conf/llm.env`，或者配的接口不通。其余功能不受影响。
 
+**Q：启动日志里出现「未读到 …/db.env，回退到默认连接串」？**
+两种情况：文件不存在，或者**服务运行用户没有权限读它**。
+用 systemd 部署时 `EnvironmentFile=` 由 systemd 以 root 读取后再注入，
+所以正式部署不受影响；这个提示通常出现在你手工 `python3 server.py` 时。
+要么带上环境变量启动：
+
+```bash
+TM_DB_DSN="dbname=wowo_talentmap user=wowo password=... host=127.0.0.1" \
+  python3 server.py
+```
+
+要么确认文件权限允许运行用户读取（`chmod 640` + 把属组给运行用户，
+或 `setfacl -m u:运行用户:r-- conf/db.env`）。
+注意别为了省事 `chmod 644`——那等于把数据库口令对机器上所有用户公开。
+
+**Q：手工启动时报 `Address already in use`？**
+8010 已被占用，多半是 systemd 已经在跑这个服务。
+先 `systemctl status` 确认，然后用 `systemctl restart` 重启，
+**不要再手工起一个进程**——两个进程抢同一个端口，只会让 systemd 反复重启失败。
+
 **Q：忘记 admin 密码了？**
 没有「找回密码」流程（这是刻意不做，避免邮箱成为新的攻击面）。直接改库：
 

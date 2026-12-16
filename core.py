@@ -150,11 +150,20 @@ def _db_dsn():
     dsn = os.environ.get("TM_DB_DSN")
     if dsn:
         return dsn
-    if os.path.exists(DB_ENV_FILE):
-        for line in open(DB_ENV_FILE, encoding="utf-8"):
-            line = line.strip()
-            if line.startswith("TM_DB_DSN="):
-                return line.split("=", 1)[1].strip()
+    # 读文件失败（不存在、无权限）不能让服务崩在启动阶段：
+    # 用 systemd EnvironmentFile 注入时本就不需要走这里；
+    # 手工启动漏带环境变量时，给一句能看懂的提示比抛堆栈有用。
+    try:
+        with open(DB_ENV_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("TM_DB_DSN="):
+                    return line.split("=", 1)[1].strip()
+    except OSError as e:
+        sys.stderr.write(
+            "未读到 %s（%s），回退到默认连接串；"
+            "请确认 TM_DB_DSN 环境变量或该文件的读取权限。\n"
+            % (DB_ENV_FILE, e))
     return "dbname=wowo_talentmap host=127.0.0.1 port=5432"
 
 

@@ -111,6 +111,7 @@ DROP INDEX IF EXISTS public.idx_contacts_hash;
 DROP INDEX IF EXISTS public.idx_companies_parent;
 DROP INDEX IF EXISTS public.idx_companies_industry_id;
 DROP INDEX IF EXISTS public.idx_companies_industry;
+DROP INDEX IF EXISTS public.idx_companies_is_client;
 DROP INDEX IF EXISTS public.idx_cc_company;
 DROP INDEX IF EXISTS public.idx_audit_user;
 DROP INDEX IF EXISTS public.idx_audit_time;
@@ -2077,6 +2078,14 @@ CREATE INDEX idx_companies_industry ON public.companies USING btree (industry);
 
 
 --
+-- Name: idx_companies_is_client; Type: INDEX; Schema: public; Owner: -
+--
+
+-- 部分索引：客户列表与项目下拉只查 is_client = true，占位公司档案不进索引
+CREATE INDEX idx_companies_is_client ON public.companies USING btree (is_client) WHERE is_client = true;
+
+
+--
 -- Name: idx_companies_industry_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2779,5 +2788,4 @@ ALTER TABLE ONLY public.users
 -- PostgreSQL database dump complete
 --
 
-\
 
