@@ -1852,6 +1852,10 @@ class Handler(BaseHTTPRequestHandler):
         if head == "talent":
             if len(parts) > 1 and parts[1] == "new":
                 return self.page_talent_new(conn, actor)
+            # /talent/company/<id> —— 公司档案页。必须放在详情之前判断，
+            # 否则 parts[1]="company" 会被当成人才 id 交给详情页。
+            if len(parts) > 2 and parts[1] == "company":
+                return self.page_company_detail(conn, actor, parts[2], g)
             if len(parts) > 1:
                 return self.page_talent_detail(conn, actor, parts[1], g)
             return self.page_talent_list(conn, actor, g)
@@ -2160,6 +2164,82 @@ class Handler(BaseHTTPRequestHandler):
                                      stage_next=B.STAGE_NEXT,
                                      # 左侧筛选栏：用与列表页完全相同的一套口径，
                                      # 保证"从列表点进来时，左栏的数字和状态一模一样"。
+                                     f=self._talent_filter(g),
+                                     tree=self._talent_tree(
+                                         conn, actor, self._talent_filter(g)),
+                                     back_qs=self._back_qs(g)))
+
+    # ---------- 页面：公司档案 ----------
+    def page_company_detail(self, conn, actor, sid, g):
+        """公司档案页：候选人履历里的公司，从人才详情点进来。
+
+        为什么不能直接跳客户 360：客户页讲的是「这家公司作为客户我们做到哪一步」
+        （在招项目/联系人/合同），而这里要看的是「这家公司是什么来头、
+        我们库里有谁在这家待过」。候选人老东家绝大多数根本不是客户，
+        跳过去只会看到一个空壳业务面，还容易让人误以为它是客户。
+
+        所以这个页面留在人才模块里（nav=talent、左栏还是人才筛选树），
+        只在真的是客户时给一个进客户 360 的入口。
+        """
+        try:
+            cid = int(sid)
+        except (TypeError, ValueError):
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="公司不存在"), 404)
+
+        co = q(conn, """
+            SELECT c.*, p.name AS parent_name
+            FROM companies c LEFT JOIN companies p ON p.id = c.parent_id
+            WHERE c.id=%s
+        """, (cid,), one=True)
+        if not co:
+            return self.send_html(render("error.html", user=actor, code=404,
+                                         message="公司不存在"), 404)
+
+        subs = q(conn, """
+            SELECT c.id, c.name, c.short_name, c.industry, c.scale,
+                   (SELECT count(*) FROM persons x
+                    WHERE x.current_company_id=c.id AND x.deleted_at IS NULL
+                      AND x.merged_into IS NULL) AS n_person
+            FROM companies c WHERE c.parent_id=%s ORDER BY c.id
+        """, (cid,))
+
+        # 人才可见范围与列表页保持同一口径，否则这里会看到列表里看不到的人
+        sc_sql, sc_params = B._data_scope_clause(actor)
+        sc_and = f" AND {sc_sql}" if sc_sql else ""
+
+        # 当前在这家公司的人
+        current = q(conn, f"""
+            SELECT p.id, p.name, p.current_title, p.current_dept, p.city,
+                   p.education_level, p.years_exp, p.job_status,
+                   u.display_name AS owner_name
+            FROM persons p LEFT JOIN users u ON u.id = p.owner_id
+            WHERE p.current_company_id=%s AND p.deleted_at IS NULL
+              AND p.merged_into IS NULL {sc_and}
+            ORDER BY p.updated_at DESC NULLS LAST, p.id DESC
+            LIMIT 200
+        """, [cid] + sc_params)
+
+        # 曾经在这家公司、现在不在的人：按履历里的 company_id 关联
+        past = q(conn, f"""
+            SELECT p.id, p.name, p.current_title, p.city,
+                   e.title AS exp_title, e.dept AS exp_dept,
+                   e.start_ym, e.end_ym, e.is_current,
+                   c2.name AS now_company_name
+            FROM person_experiences e
+            JOIN persons p ON p.id = e.person_id
+            LEFT JOIN companies c2 ON c2.id = p.current_company_id
+            WHERE e.company_id=%s
+              AND p.deleted_at IS NULL AND p.merged_into IS NULL
+              AND (p.current_company_id IS DISTINCT FROM %s)
+              {sc_and}
+            ORDER BY e.start_ym DESC NULLS LAST, p.id DESC
+            LIMIT 200
+        """, [cid, cid] + sc_params)
+
+        return self.send_html(render("company_detail.html", user=actor,
+                                     nav="talent", co=co, subs=subs,
+                                     current=current, past=past,
                                      f=self._talent_filter(g),
                                      tree=self._talent_tree(
                                          conn, actor, self._talent_filter(g)),

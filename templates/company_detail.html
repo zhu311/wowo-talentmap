@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% import "_tree.html" as T %}
+{% import "_filter_pane.html" as F %}
+{% block title %}{{ co.short_name or co.name }} · 公司档案 · 人才地图{% endblock %}
+{% block head %}
+{{ T.css() }}
+{{ F.css() }}
+<style>
+/* 单栏：公司档案 + 库内人才。客户 360 那种左右分栏是给「业务面」用的，
+   这里讲的是「这家公司是什么来头、我们认识谁」，一栏读完更顺。 */
+.cp{max-width:1080px;padding:0 20px 40px}
+
+/* 档案头 */
+.cp-head{padding:20px 0 16px;border-bottom:1px solid var(--line)}
+.cp-name{font-size:20px;font-weight:500;line-height:1.3}
+.cp-sub{font-size:13px;color:var(--t2);margin-top:4px}
+.cp-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+
+/* 章节 */
+.cp-sec{padding:18px 0 0}
+.cp-sec-h{
+  font-size:12px;font-weight:500;color:var(--t3);letter-spacing:.5px;
+  text-transform:uppercase;margin-bottom:10px;
+  display:flex;align-items:center;gap:8px;
+}
+.cp-sec-h .n{
+  font-family:var(--mono);font-size:11px;color:var(--t3);
+  background:var(--bg);border:1px solid var(--line);border-radius:3px;
+  padding:1px 5px;text-transform:none;letter-spacing:0;
+}
+
+/* 基本情况 */
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px 20px}
+@media(max-width:900px){.facts{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){.facts{grid-template-columns:1fr}}
+.fact{min-width:0}
+.fact .k{font-size:12px;color:var(--t3);margin-bottom:3px}
+.fact .v{font-size:13px;color:var(--t1);line-height:1.5;word-break:break-word}
+.fact .v.mono{font-family:var(--mono)}
+.fact.wide{grid-column:1/-1}
+
+/* 提示条：与其它详情页同构 */
+.bar{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  border-radius:5px;margin-top:16px;font-size:12.5px;line-height:1.6;
+}
+.bar .t{flex:1}
+.bar .t b{color:var(--t1);font-weight:500}
+.bar button,.bar a{flex:none}
+.bar-info{background:var(--info-bg);border:1px solid var(--line);color:var(--t2)}
+.bar-ok{background:var(--ok-bg);border:1px solid var(--ok-line);color:var(--ok)}
+
+/* 人才行 */
+.pl{display:block;text-decoration:none;color:inherit;padding:9px 0;
+    border-bottom:1px solid var(--line)}
+.pl:last-child{border-bottom:none}
+.pl:hover{background:var(--hover)}
+.pl .nm{font-size:13.5px;font-weight:500}
+.pl .nm:hover{color:var(--info)}
+.pl .m{font-size:12px;color:var(--t3);margin-top:2px;line-height:1.6}
+.pl .m b{color:var(--t2);font-weight:400}
+
+.empty-sm{padding:14px 0;font-size:12.5px;color:var(--t3);line-height:1.7}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="shell">
+  {{ F.talent(tree, f, U ~ '/talent', False) }}
+
+  <div class="main-pane">
+    {{ F.back(U ~ '/talent' ~ ('?' ~ back_qs if back_qs else ''), '人才列表') }}
+
+    <div class="cp">
+      <div class="cp-head">
+        <div class="cp-name">{{ co.name }}</div>
+        <div class="cp-sub">
+          {{ co.industry or '行业未标注' }}
+          {% if co.scale %} · {{ co.scale }}{% endif %}
+          {% if co.short_name %} · 简称 {{ co.short_name }}{% endif %}
+        </div>
+        <div class="cp-tags">
+          {% if co.stock_code %}
+          <span class="tag tag-info mono">{{ co.stock_code }}</span>
+          {% endif %}
+          {% if co.is_client %}
+          <span class="tag tag-ok">我的客户</span>
+          {% else %}
+          <span class="tag tag-gray">公司档案</span>
+          {% endif %}
+          <span class="tag tag-gray">库内 {{ current|length }} 人在职</span>
+          {% if past %}<span class="tag tag-gray">{{ past|length }} 人曾任职</span>{% endif %}
+          {% if co.parent_name %}
+          <a class="tag tag-line" style="text-decoration:none"
+             href="{{ U }}/talent/company/{{ co.parent_id }}">母公司 {{ co.parent_name }}</a>
+          {% endif %}
+        </div>
+      </div>
+
+      {# 是客户才给进客户 360 的入口；不是客户就明说它只是档案，
+         免得让人以为「点了没反应是坏了」。 #}
+      {% if co.is_client %}
+      <div class="bar bar-ok">
+        <span class="t">这家公司是<b>你的客户</b>，客户 360 里有它的项目、联系人和合同。</span>
+        <a class="btn btn-sm" href="{{ U }}/clients/{{ co.id }}">打开客户 360</a>
+      </div>
+      {% else %}
+      <div class="bar bar-info">
+        <span class="t">
+          这家目前只是<b>公司档案</b>（来自候选人履历），不是你的客户。
+          真的成了客户再去客户列表里转化。
+        </span>
+      </div>
+      {% endif %}
+
+      {# ---------- 基本情况 ---------- #}
+      <div class="cp-sec">
+        <div class="cp-sec-h">基本情况</div>
+        <div class="facts">
+          <div class="fact">
+            <div class="k">公司全称</div>
+            <div class="v">{{ co.name }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">简称</div>
+            <div class="v">{{ co.short_name or '—' }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">股票代码</div>
+            <div class="v mono">{{ co.stock_code or '—' }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">行业</div>
+            <div class="v">{{ co.industry or '—' }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">人员规模</div>
+            <div class="v">{{ co.scale or '—' }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">营收规模</div>
+            <div class="v">{{ co.revenue or '—' }}</div>
+          </div>
+          <div class="fact">
+            <div class="k">母公司</div>
+            <div class="v">
+              {% if co.parent_name %}
+                <a href="{{ U }}/talent/company/{{ co.parent_id }}">{{ co.parent_name }}</a>
+              {% else %}—{% endif %}
+            </div>
+          </div>
+          <div class="fact">
+            <div class="k">子公司</div>
+            <div class="v">{% if subs %}{{ subs|length }} 家{% else %}—{% endif %}</div>
+          </div>
+          <div class="fact">
+            <div class="k">官网</div>
+            <div class="v">
+              {% if co.website %}
+                <a href="{{ co.website }}" target="_blank" rel="noopener noreferrer">
+                  {{ co.website | replace('https://','') | replace('http://','') | truncate(28) }}
+                </a>
+              {% else %}—{% endif %}
+            </div>
+          </div>
+          {% if co.note %}
+          <div class="fact wide">
+            <div class="k">主营说明</div>
+            <div class="v">{{ co.note }}</div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      {# ---------- 子公司 ---------- #}
+      {% if subs %}
+      <div class="cp-sec">
+        <div class="cp-sec-h">子公司 <span class="n">{{ subs|length }}</span></div>
+        {% for s in subs %}
+        <a class="pl" href="{{ U }}/talent/company/{{ s.id }}">
+          <div class="nm">{{ s.name }}</div>
+          <div class="m">
+            {% if s.short_name %}{{ s.short_name }} · {% endif %}
+            {{ s.industry or '行业未标注' }}
+            {% if s.scale %} · {{ s.scale }}{% endif %}
+            {% if s.n_person %} · 库内 <b>{{ s.n_person }}</b> 人在职{% endif %}
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {# ---------- 在职人才 ---------- #}
+      <div class="cp-sec">
+        <div class="cp-sec-h">在职人才 <span class="n">{{ current|length }}</span></div>
+        {% for p in current %}
+        <a class="pl" href="{{ U }}/talent/{{ p.id }}">
+          <div class="nm">{{ p.name }}</div>
+          <div class="m">
+            {{ p.current_title or '职位未标注' }}
+            {% if p.current_dept %} · {{ p.current_dept }}{% endif %}
+            {% if p.city %} · {{ p.city }}{% endif %}
+            {% if p.education_level %} · {{ p.education_level }}{% endif %}
+            {% if p.years_exp is not none %} · {{ p.years_exp|int }} 年经验{% endif %}
+            {% if p.owner_name %} · 归属 {{ p.owner_name }}{% endif %}
+          </div>
+        </a>
+        {% else %}
+        <div class="empty-sm">库里目前没有登记在这家公司任职的人。</div>
+        {% endfor %}
+      </div>
+
+      {# ---------- 曾任职人才 ---------- #}
+      <div class="cp-sec">
+        <div class="cp-sec-h">曾任职人才 <span class="n">{{ past|length }}</span></div>
+        {% for p in past %}
+        <a class="pl" href="{{ U }}/talent/{{ p.id }}">
+          <div class="nm">{{ p.name }}</div>
+          <div class="m">
+            在职期间：{{ p.exp_title or '职位未标注' }}
+            {% if p.exp_dept %} · {{ p.exp_dept }}{% endif %}
+            · {{ p.start_ym or '?' }} — {{ '至今' if p.is_current else (p.end_ym or '?') }}
+            {% if p.now_company_name %} · 现就职 <b>{{ p.now_company_name }}</b>{% endif %}
+          </div>
+        </a>
+        {% else %}
+        <div class="empty-sm">库里没有把这家公司写进履历、但已不在职的人。</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

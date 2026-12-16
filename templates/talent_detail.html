@@ -168,12 +168,14 @@
         {% else %}—{% endif %}
         {% if p.current_company_name %}
           <span class="t3"> · </span>
-          {# 这家公司如果也在客户库里，直接进客户 360；否则退回搜索页 #}
+          {# 进公司档案页，不是客户 360：候选人老东家绝大多数不是客户，
+             跳过去只会看到一个空壳业务面。真的是客户时，档案页里会给入口。 #}
           {% if p.current_company_id %}
-          <a href="{{ U }}/clients/{{ p.current_company_id }}"
-             title="打开这家公司的客户档案">{{ p.current_company_name }}</a>
+          <a href="{{ U }}/talent/company/{{ p.current_company_id }}"
+             title="查看这家公司档案">{{ p.current_company_name }}</a>
           {% else %}
-          <a href="{{ U }}/clients?keyword={{ p.current_company_name }}">{{ p.current_company_name }}</a>
+          <a href="{{ U }}/talent?company={{ p.current_company_name|urlencode }}"
+             title="库里没有这家公司的档案，按公司名筛人">{{ p.current_company_name }}</a>
           {% endif %}
         {% endif %}
       </div>
@@ -266,7 +268,17 @@
     <div class="exp">
       <div class="exp-h">
         <div>
-          <div class="co">{{ e.company_full_name or e.company_name or '—' }}</div>
+          {# 履历里的公司名链到公司档案页：以前这里是纯文本，点不动。
+             没建档的公司（company_id 为空）就退回按公司名筛人，不假装有档案。 #}
+          <div class="co">
+            {% if e.company_id %}
+            <a href="{{ U }}/talent/company/{{ e.company_id }}"
+               title="查看这家公司档案">{{ e.company_name or '—' }}</a>
+            {% elif e.company_name %}
+            <a href="{{ U }}/talent?company={{ e.company_name|urlencode }}"
+               title="库里没有这家公司的档案，按公司名筛人">{{ e.company_name }}</a>
+            {% else %}—{% endif %}
+          </div>
           <div class="ti">{{ e.title or '' }}{% if e.dept %} · {{ e.dept }}{% endif %}</div>
         </div>
         <div class="exp-t">
