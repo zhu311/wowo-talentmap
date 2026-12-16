@@ -44,6 +44,9 @@
 
 ## 快速开始
 
+> 下面是最小可跑通的步骤。**完整部署指南**（含数据库权限、systemd、
+> HTTPS、备份、升级、常见问题）见 [DEPLOY.md](DEPLOY.md)，第一次部署建议直接看那份。
+
 ### 1. 准备数据库
 
 ```bash
@@ -53,6 +56,13 @@ psql -d wowo_talentmap -f sql/002_seed_dicts.sql
 ```
 
 `001_schema.sql` 建 32 张表、函数与触发器；`002_seed_dicts.sql` 导入行业、职能、学历等基础字典（约 300 条）。
+
+也可以用脚本一键完成（会自动处理 pg_dump 的 COPY 数据块）：
+
+```bash
+TM_DB_DSN='dbname=wowo_talentmap user=wowo password=... host=127.0.0.1' \
+  python3 tools/init_db.py
+```
 
 **表属主必须是应用连接的那个用户**。如果你用 `postgres` 执行建表、再用另一个用户跑服务，匹配页会报 `must be owner of table match_notes`：
 
@@ -157,7 +167,8 @@ Restart=always
 ## 安全说明
 
 - 密码用 PBKDF2-SHA256（26 万轮）加盐哈希存储，数据库中不存明文
-- 联系人等敏感字段用 Fernet 加密，密钥在 `conf/secret.key`，**不要提交到仓库**
+- 联系人等敏感字段用 Fernet 加密，密钥在 `conf/secret.key`（首次运行自动生成，
+  权限 600），**不要提交到仓库，但一定要备份**——丢失后已有密文无法解密
 - 会话令牌只存哈希，Cookie 为 HttpOnly + SameSite=Lax（HTTPS 下自动加 Secure）
 - 新增「修改密码」页面（`/password`），改密后其他设备的会话立即失效
 - `must_change_pwd` 为真时，除改密页外所有请求都会被重定向到改密页

@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -196,8 +197,33 @@ def q(conn, sql, params=None, one=False):
 
 # ---------------- 加密（联系方式等敏感字段） ----------------
 
+def _ensure_key_file():
+    """确保加密密钥存在，首次运行时自动生成。
+
+    这个文件之前是「必须有、但没人创建」的状态：README 的部署步骤没提，
+    代码里也没有生成逻辑，结果新部署一保存联系人就 FileNotFoundError。
+    开源后每个自建部署都会踩，所以在读取处兜住：
+    目录不存在就建，密钥不存在就生成 32 字节随机 hex。
+
+    密钥一旦生成就不能再变：联系方式密文、去重哈希都依赖它，
+    换掉等于让历史数据的手机号全部无法解密、去重全部失效。
+    """
+    path = KEY_FILE
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(secrets.token_hex(32))
+        sys.stderr.write(
+            f"已生成新的加密密钥：{path}\n"
+            "请立即备份该文件——丢失后已有的联系方式密文将无法解密。\n")
+    return path
+
+
 def _fernet():
-    key = open(KEY_FILE, encoding="utf-8").read().strip()
+    key = open(_ensure_key_file(), encoding="utf-8").read().strip()
     # 32 字节 hex → Fernet key
     raw = hashlib.sha256(key.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(raw))
@@ -217,7 +243,7 @@ def decrypt(token: str) -> str:
 
 def blind_hash(value: str) -> str:
     """不可逆哈希，用于去重/查找"""
-    key = open(KEY_FILE, encoding="utf-8").read().strip()
+    key = open(_ensure_key_file(), encoding="utf-8").read().strip()
     return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
