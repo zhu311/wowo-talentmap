@@ -89,6 +89,16 @@ pip3 install --user weasyprint
 
 不装也能用，只是导出按钮会提示组件未就绪。
 
+**可选**：需要开放 MCP（让 WorkBuddy 等外部 AI 客户端只读访问）才装。
+
+```bash
+pip3 install --user "mcp" uvicorn starlette
+```
+
+不装也能用，只是 `mcp/` 那部分起不来，网页端完全不受影响。
+MCP 服务是独立进程，单独占一个端口（默认 8020），与 v2 网页进程互不依赖。
+装完还要跑 `sql/006_mcp.sql` 建 token 表，再给账号开 MCP 权限，详见 `mcp/README.md`。
+
 ---
 
 ## 3. 配置

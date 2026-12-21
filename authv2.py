@@ -64,6 +64,8 @@ def _public_user(u):
         "team_id": u.get("team_id"),
         "perms": perms,
         "must_change_pwd": u.get("must_change_pwd", False),
+        # 账号级 MCP 权限（设置页「账号」里由 admin 单独开关；与角色权限正交）
+        "can_mcp": bool(u.get("can_mcp")),
     }
 
 
@@ -215,7 +217,7 @@ def list_roles(conn):
 def list_users(conn):
     return q(conn, """
         SELECT u.id, u.username, u.display_name, u.is_active, u.role_id,
-               u.team_id, u.last_login_at, u.must_change_pwd,
+               u.team_id, u.last_login_at, u.must_change_pwd, u.can_mcp,
                r.name AS role_name, r.code AS role_code, t.name AS team_name
         FROM users u
         LEFT JOIN roles r ON r.id = u.role_id

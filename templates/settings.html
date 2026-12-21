@@ -18,7 +18,24 @@
 .src{font-size:11px;padding:1px 6px;border-radius:3px;margin-left:6px;white-space:nowrap}
 .src-db{background:var(--info-bg);color:var(--info)}
 .src-env{background:var(--bg);color:var(--t3);border:1px solid var(--line)}
+.mcp-acct-sw{display:inline-flex;align-items:center;cursor:pointer;user-select:none}
+.mcp-acct-sw input{position:absolute;opacity:0;width:0;height:0}
+.mcp-acct-sw .trk{width:36px;height:20px;border-radius:10px;background:var(--line2);position:relative;display:inline-block;transition:background .15s}
+.mcp-acct-sw .knb{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--card);transition:left .15s}
+.mcp-acct-sw input:checked + .trk{background:var(--ok)}
+.mcp-acct-sw input:checked + .trk .knb{left:19px}
 .ok-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+.tokbox{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tokbox input{flex:1;min-width:260px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;letter-spacing:.2px}
+.tokmeta{font-size:12px;color:var(--t3);line-height:1.8;margin-top:4px}
+.mcp-guide{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.mcp-guide-h{font-size:13px;font-weight:600;color:var(--t1);margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mcp-guide ol{margin:0 0 10px 20px;padding:0;font-size:12.5px;color:var(--t2);line-height:1.9}
+.mcp-guide code{font-size:12px}
+.mcp-code{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:var(--t1);line-height:1.6;overflow:auto;margin:0 0 8px;white-space:pre}
+.mcp-acct-sw.is-disabled{cursor:not-allowed;opacity:.5}
+.acct-state-cell{display:inline-flex;align-items:center;gap:6px}
+.acct-state-text{font-size:12px;color:var(--t2)}
 </style>
 {% endblock %}
 {% block body %}
@@ -26,6 +43,91 @@
   <div class="ph">
     <h1>设置</h1>
     <span class="sub">模型接入 · 角色权限 · 账号 · 审计</span>
+  </div>
+
+  <!-- 我的 MCP Token：所有登录账号都可见（仅显示登录账号自己的 token） -->
+  <div class="card card-b flush" style="margin-bottom:16px">
+    <div class="card-h">
+      <h2>我的 MCP Token</h2>
+      <span class="s12 t3">当前账号 <b class="mono">{{ user.username }}</b> · 外部电脑 / WorkBuddy 只读接入</span>
+    </div>
+    <div style="padding:16px;line-height:1.8">
+      {% if not user.can_mcp %}
+      <div class="s13 t2">
+        当前账号未开通 MCP 权限，暂时不能获取 Token。<br>
+        请联系管理员在「设置 → 账号」里为本账号打开「MCP 权限」（默认仅 admin 开启）。
+      </div>
+      {% else %}
+      <div class="s13 t2" style="margin-bottom:10px">
+        服务端点 <code class="mono">{{ mcp_endpoint }}</code>，请求头
+        <code class="mono">Authorization: Bearer &lt;Token&gt;</code>。
+        Token 仅属于当前账号，能查什么由账号角色权限决定（联系方式、薪资等照常按权限返回/脱敏）。
+        {% if not mcp_enabled %}<br><b style="color:var(--risk)">注意：管理员已关闭全局 MCP 服务，当前所有 Token 均不可用，重新开启后恢复。</b>{% endif %}
+      </div>
+      {% if my_tokens %}
+        {% for t in my_tokens %}
+        <div style="margin-bottom:12px">
+          {% if t.token %}
+          <div class="tokbox">
+            <input type="text" id="myTok{{ t.id }}" class="mono" readonly
+                   value="{{ t.token }}" autocomplete="off" spellcheck="false"
+                   aria-label="我的 MCP Token">
+            <button class="btn tok-copy" type="button" data-target="myTok{{ t.id }}">复制</button>
+          </div>
+          <div class="tokmeta">
+            备注：{{ t.name }}
+            · 创建：{{ t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '—' }}
+            · 最近使用：{{ t.last_used_at.strftime('%Y-%m-%d %H:%M') if t.last_used_at else '从未' }}
+          </div>
+          {% else %}
+          <div class="tokmeta">
+            旧 Token（#{{ t.id }} · {{ t.name }}）：当时只保存了哈希，无法显示原文；请点下方「重新生成 Token」获取可查看的新 Token。
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn" id="myMcpRegen" type="button">重新生成 Token</button>
+          <span class="s12 t3">重新生成后旧 Token 立即失效，已配置的电脑需换成新 Token。</span>
+          <span class="s12" id="myMcpMsg"></span>
+        </div>
+      {% else %}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-primary" id="myMcpGen" type="button">获取我的 Token</button>
+          <span class="s12 t3">生成后仅账号本人可见，复制到其他电脑的 MCP 连接器配置里即可。</span>
+          <span class="s12" id="myMcpMsg"></span>
+        </div>
+      {% endif %}
+      {% endif %}
+
+      <div class="mcp-guide">
+        <div class="mcp-guide-h">如何配置 MCP（其他电脑 / WorkBuddy 接入）
+          <button class="btn" type="button" id="mcpCopyCfg" style="padding:2px 9px;font-size:12px">复制配置示例</button>
+          <span class="s12" id="mcpCopyMsg"></span>
+        </div>
+        <ol>
+          <li>确认当前账号已开通 MCP 权限，复制本页上方的 Token（没有就先点「获取我的 Token」）。</li>
+          <li>在要接入的电脑上打开 WorkBuddy → 连接器管理 → 右上角「自定义连接器」，按下面配置添加；或把同样的内容合并进 <code>~/.workbuddy/mcp.json</code>（Windows：<code>C://Users//&lt;用户名&gt;//.workbuddy//mcp.json</code>）。</li>
+          <li>保存后<strong>完全退出并重启 WorkBuddy</strong>，再到「自定义连接器」里点一次「信任」即可使用。</li>
+        </ol>
+        <pre class="mcp-code" id="mcpCfgExample">{
+  "mcpServers": {
+    "talent-map": {
+      "type": "streamableHttp",
+      "url": "{{ mcp_endpoint }}",
+      "headers": {
+        "Authorization": "Bearer &lt;你的 Token&gt;"
+      }
+    }
+  }
+}</pre>
+        <div class="s12 t3" style="line-height:1.8">
+          地址必须用 IP <code>{{ mcp_endpoint }}</code>（域名未备案会被拦截）；HTTPS 是公信证书，无需额外导入证书。
+          接入后只读可用全部 12 个工具，能看哪些字段由账号角色权限决定（联系方式、薪资按权限返回或脱敏）。
+          同一账号「重新生成 Token」后，其他电脑要同步换成新 Token。
+        </div>
+      </div>
+    </div>
   </div>
 
   {% if llm %}
@@ -106,6 +208,30 @@
   </div>
   {% endif %}
 
+  {% if user.role_code == 'admin' %}
+  <div class="card card-b flush" style="margin-bottom:16px">
+    <div class="card-h">
+      <h2>人才地图 MCP</h2>
+      <span class="s12 t3">外部电脑 / WorkBuddy 只读接入的总开关（仅 admin 可见）</span>
+    </div>
+    <div style="padding:16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:280px;font-size:13px;color:var(--t2);line-height:1.8">
+        关闭后所有已签发的 MCP token 立即不可用（请求返回 503），重新打开即恢复。<br>
+        当前状态：<span id="mcpStateText" class="tag {{ 'tag-ok' if mcp_enabled else 'tag-gray' }}">{{ '已开启' if mcp_enabled else '已关闭' }}</span>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none" title="点击切换 MCP 服务开关">
+        <input type="checkbox" id="mcpToggle" style="position:absolute;opacity:0;width:0;height:0" {{ 'checked' if mcp_enabled }}>
+        <span id="mcpTrack" style="width:44px;height:24px;border-radius:12px;background:{{ 'var(--ok)' if mcp_enabled else 'var(--line2)' }};position:relative;display:inline-block;transition:background .15s">
+          <span id="mcpKnob" style="position:absolute;top:3px;left:{{ '23px' if mcp_enabled else '3px' }};width:18px;height:18px;border-radius:50%;background:var(--card);transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)"></span>
+        </span>
+        <span id="mcpLabel" class="s13">{{ '开启中 · 点击关闭' if mcp_enabled else '已关闭 · 点击开启' }}</span>
+      </label>
+      <span class="s12" id="mcpMsg"></span>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if user.perms.manage_users %}
   <div class="card card-b flush" style="margin-bottom:16px">
     <div class="card-h"><h2>角色与权限</h2>
       <span class="s12 t3">数据范围决定能看到多少人的数据</span></div>
@@ -137,13 +263,15 @@
 
   <div class="card card-b flush">
     <div class="card-h"><h2>账号</h2>
+      <span class="s12" id="acctStateMsg"></span>
+      <span class="s12" id="acctMcpMsg"></span>
       {% if user.perms.manage_users %}
       <a class="s12" href="{{ U }}/audit">查看审计日志 →</a>
       {% endif %}</div>
     <table>
       <thead>
         <tr><th>账号</th><th>姓名</th><th>角色</th><th>团队</th>
-          <th>状态</th><th>最近登录</th></tr>
+          <th>状态</th><th>MCP 权限</th><th>最近登录</th></tr>
       </thead>
       <tbody>
       {% for u in users %}
@@ -152,16 +280,43 @@
           <td>{{ u.display_name or '—' }}</td>
           <td>{{ u.role_name or '—' }}</td>
           <td class="s13 t2">{{ u.team_name or '—' }}</td>
-          <td>{% if u.is_active %}<span class="tag tag-ok">启用</span>
-              {% else %}<span class="tag tag-gray">停用</span>{% endif %}</td>
+          <td>
+            <span class="acct-state-cell">
+              <label class="mcp-acct-sw{{ ' is-disabled' if u.id == user.id }}"
+                     title="{{ '当前登录账号，不能停用自己' if u.id == user.id else ('点击停用账号 ' ~ u.username if u.is_active else '点击启用账号 ' ~ u.username) }}">
+                <input type="checkbox" class="acct-active" data-uid="{{ u.id }}"
+                       data-username="{{ u.username }}" {{ 'checked' if u.is_active }}
+                       {{ 'disabled' if u.id == user.id }}>
+                <span class="trk"><span class="knb"></span></span>
+              </label>
+              <span class="acct-state-text" id="acctState{{ u.id }}"
+                    style="{{ 'color:var(--ok)' if u.is_active else 'color:var(--t3)' }}">{{ '启用' if u.is_active else '停用' }}</span>
+            </span>
+          </td>
+          <td>
+            {% if user.role_code == 'admin' %}
+            <label class="mcp-acct-sw" title="切换账号 {{ u.username }} 的 MCP 权限（关闭立即失效）">
+              <input type="checkbox" class="acct-mcp" data-uid="{{ u.id }}"
+                     data-username="{{ u.username }}" {{ 'checked' if u.can_mcp }}>
+              <span class="trk"><span class="knb"></span></span>
+            </label>
+            {% elif u.can_mcp %}<span class="tag tag-ok">允许</span>
+            {% else %}<span class="tag tag-gray">禁止</span>{% endif %}
+          </td>
           <td class="s12 t2 mono">
             {{ u.last_login_at.strftime('%Y-%m-%d %H:%M') if u.last_login_at else '从未' }}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    <div class="s12 t3" style="padding:10px 14px;border-top:1px solid var(--line);line-height:1.7">
+      MCP 权限默认仅 admin 开启。关闭后该账号已签发的 MCP token 立即失效（401）；
+      重新打开即恢复。角色的「联系方式 / 薪资 / 数据范围」权限继续生效。
+    </div>
   </div>
+  {% endif %}
 
+  {% if user.perms.manage_users or user.perms.manage_dicts or user.perms.view_audit %}
   {% if user.perms.edit %}
   <div class="card card-b" style="margin-top:16px">
     <div class="card-h"><h2>公司档案</h2>
@@ -200,6 +355,7 @@
     <div class="kv"><span class="k">审计</span>
       <span class="v">audit_logs 只增不改，删除会被触发器拒绝</span></div>
   </div>
+  {% endif %}<!-- adminish -->
 </div>
 
 {% endblock %}
@@ -266,6 +422,238 @@
       save.disabled = false; test.disabled = false;
       say('网络错误：' + e.message, 'err');
     });
+  });
+})();
+
+// MCP 总开关（仅 admin 角色会渲染 #mcpToggle）
+(function(){
+  var t = document.getElementById('mcpToggle');
+  if (!t) return;
+  var track = document.getElementById('mcpTrack');
+  var knob = document.getElementById('mcpKnob');
+  var label = document.getElementById('mcpLabel');
+  var msg = document.getElementById('mcpMsg');
+
+  function paint(on){
+    t.checked = on;
+    track.style.background = on ? 'var(--ok)' : 'var(--line2)';
+    knob.style.left = on ? '23px' : '3px';
+    label.textContent = on ? '开启中 · 点击关闭' : '已关闭 · 点击开启';
+  }
+
+  t.addEventListener('change', function(){
+    var want = t.checked;
+    t.disabled = true;
+    msg.textContent = '切换中…';
+    msg.style.color = 'var(--t2)';
+    fetch('{{ U }}/api/mcp-toggle', {
+      method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:'enabled=' + (want ? '1' : '0')
+    }).then(function(r){ return r.json(); }).then(function(d){
+      t.disabled = false;
+      if (d.ok){
+        paint(d.enabled);
+        msg.textContent = d.message || (d.enabled ? '已开启' : '已关闭');
+        msg.style.color = d.enabled ? 'var(--ok)' : 'var(--risk)';
+        var st = document.getElementById('mcpStateText');
+        if (st){
+          st.textContent = d.enabled ? '已开启' : '已关闭';
+          st.className = 'tag ' + (d.enabled ? 'tag-ok' : 'tag-gray');
+        }
+      } else {
+        paint(!want);
+        msg.textContent = d.error || '切换失败';
+        msg.style.color = 'var(--risk)';
+      }
+    }).catch(function(e){
+      t.disabled = false;
+      paint(!want);
+      msg.textContent = '网络错误：' + e.message;
+      msg.style.color = 'var(--risk)';
+    });
+  });
+})(); // MCP 总开关 IIFE 结束（此前漏了这一行，导致整段脚本语法错误）
+
+// 账号 MCP 权限开关（仅 admin 账号渲染 .acct-mcp）
+(function(){
+  var boxes = document.querySelectorAll('.acct-mcp');
+  if (!boxes.length) return;
+  var msg = document.getElementById('acctMcpMsg');
+  Array.prototype.forEach.call(boxes, function(box){
+    box.addEventListener('change', function(){
+      var want = box.checked;
+      var uid = box.getAttribute('data-uid');
+      var name = box.getAttribute('data-username') || ('#' + uid);
+      box.disabled = true;
+      if (msg){ msg.textContent = '保存中…'; msg.style.color = 'var(--t2)'; }
+      fetch('{{ U }}/api/user-mcp-toggle', {
+        method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'user_id=' + encodeURIComponent(uid) + '&enabled=' + (want ? '1' : '0')
+      }).then(function(r){ return r.json(); }).then(function(d){
+        box.disabled = false;
+        if (d.ok){
+          if (msg){
+            msg.textContent = name + (d.can_mcp ? ' · 已开启 MCP' : ' · 已关闭 MCP');
+            msg.style.color = d.can_mcp ? 'var(--ok)' : 'var(--t2)';
+          }
+        } else {
+          box.checked = !want;
+          if (msg){ msg.textContent = d.error || '保存失败'; msg.style.color = 'var(--risk)'; }
+        }
+      }).catch(function(e){
+        box.disabled = false;
+        box.checked = !want;
+        if (msg){ msg.textContent = '网络错误：' + e.message; msg.style.color = 'var(--risk)'; }
+      });
+    });
+  });
+})();
+
+// 账号启用/停用开关（需 manage_users；当前登录账号自身禁用的开关不可点）
+(function(){
+  var boxes = document.querySelectorAll('.acct-active');
+  if (!boxes.length) return;
+  var msg = document.getElementById('acctStateMsg');
+  Array.prototype.forEach.call(boxes, function(box){
+    box.addEventListener('change', function(){
+      var want = box.checked;
+      var uid = box.getAttribute('data-uid');
+      var name = box.getAttribute('data-username') || ('#' + uid);
+      if (!want && !window.confirm('停用账号 ' + name + ' 后，该账号将无法登录，现有会话与 MCP token 立即失效。确定停用？')){
+        box.checked = true;
+        return;
+      }
+      box.disabled = true;
+      if (msg){ msg.textContent = '保存中…'; msg.style.color = 'var(--t2)'; }
+      fetch('{{ U }}/api/user-active-toggle', {
+        method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'user_id=' + encodeURIComponent(uid) + '&enabled=' + (want ? '1' : '0')
+      }).then(function(r){ return r.json(); }).then(function(d){
+        box.disabled = false;
+        if (d.ok){
+          var st = document.getElementById('acctState' + uid);
+          if (st){
+            st.textContent = d.is_active ? '启用' : '停用';
+            st.style.color = d.is_active ? 'var(--ok)' : 'var(--t3)';
+          }
+          if (msg){
+            msg.textContent = name + ' · ' + (d.message || (d.is_active ? '已启用' : '已停用'));
+            msg.style.color = d.is_active ? 'var(--ok)' : 'var(--t2)';
+          }
+        } else {
+          box.checked = !want;
+          if (msg){ msg.textContent = d.error || '保存失败'; msg.style.color = 'var(--risk)'; }
+        }
+      }).catch(function(e){
+        box.disabled = false;
+        box.checked = !want;
+        if (msg){ msg.textContent = '网络错误：' + e.message; msg.style.color = 'var(--risk)'; }
+      });
+    });
+  });
+})();
+
+// 复制 MCP 配置示例（有 token 时自动填入当前页面第一个 token）
+(function(){
+  var btn = document.getElementById('mcpCopyCfg');
+  if (!btn) return;
+  var msg = document.getElementById('mcpCopyMsg');
+  function say(text, kind){
+    if (!msg) return;
+    msg.textContent = text;
+    msg.style.color = kind === 'ok' ? 'var(--ok)' : (kind === 'err' ? 'var(--risk)' : 'var(--t3)');
+  }
+  function copyText(text){
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      return navigator.clipboard.writeText(text).then(function(){ return true; }, function(){ return false; });
+    }
+    return Promise.resolve(false);
+  }
+  btn.addEventListener('click', function(){
+    var inp = document.querySelector('.tokbox input[readonly]');
+    var tok = inp && inp.value ? inp.value.trim() : '';
+    var ex = document.getElementById('mcpCfgExample');
+    var text = ex ? ex.textContent : '';
+    if (tok) text = text.replace('<你的 Token>', tok);
+    function done(ok){
+      if (ok){
+        say(tok ? '已复制（含当前 Token）' : '已复制示例（请把 <你的 Token> 换成上方 Token）', 'ok');
+      } else {
+        say('复制失败，请手动选择上方配置文本复制', 'err');
+      }
+    }
+    copyText(text).then(function(ok){
+      if (ok) return done(true);
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok2 = false; try { ok2 = document.execCommand('copy'); } catch(e){}
+      document.body.removeChild(ta);
+      done(ok2);
+    });
+  });
+})();
+
+// 我的 MCP Token：复制 / 获取 / 重新生成
+(function(){
+  var msg = document.getElementById('myMcpMsg');
+  function say(text, kind){
+    if (!msg) return;
+    msg.textContent = text;
+    msg.style.color = kind === 'ok' ? 'var(--ok)'
+                    : (kind === 'err' ? 'var(--risk)' : 'var(--t2)');
+  }
+  var copies = document.querySelectorAll('.tok-copy');
+  Array.prototype.forEach.call(copies, function(btn){
+    btn.addEventListener('click', function(){
+      var inp = document.getElementById(btn.getAttribute('data-target'));
+      if (!inp) return;
+      function done(ok){
+        say(ok ? '已复制到剪贴板' : '复制失败，请手动全选复制', ok ? 'ok' : 'err');
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(inp.value).then(function(){ done(true); },
+          function(){ inp.focus(); inp.select();
+                      var ok = false; try { ok = document.execCommand('copy'); } catch(e){}
+                      done(ok); });
+      } else {
+        inp.focus(); inp.select();
+        var ok = false; try { ok = document.execCommand('copy'); } catch(e){}
+        done(ok);
+      }
+    });
+  });
+  var gen = document.getElementById('myMcpGen');
+  var regen = document.getElementById('myMcpRegen');
+  function request(btn, confirmText){
+    if (confirmText && !window.confirm(confirmText)) return;
+    btn.disabled = true;
+    say('正在生成…', 'info');
+    fetch('{{ U }}/api/my-mcp-token', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: ''
+    }).then(function(r){
+      return r.json().then(function(d){ return {status: r.status, d: d}; });
+    }).then(function(x){
+      btn.disabled = false;
+      if (x.d && x.d.ok){
+        say('已生成，正在刷新…', 'ok');
+        setTimeout(function(){ location.reload(); }, 300);
+      } else {
+        say((x.d && x.d.error) || '生成失败', 'err');
+      }
+    }).catch(function(e){
+      btn.disabled = false;
+      say('网络错误：' + e.message, 'err');
+    });
+  }
+  if (gen) gen.addEventListener('click', function(){ request(gen, null); });
+  if (regen) regen.addEventListener('click', function(){
+    request(regen, '重新生成后旧 Token 立即失效，已配置的电脑需要更换为新 Token。确定继续？');
   });
 })();
 </script>

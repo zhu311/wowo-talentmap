@@ -18,9 +18,11 @@
   POST /api/advance           推进阶段（留痕）
   POST /api/confirm-field     确认字段溯源
 """
+import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import traceback
@@ -114,6 +116,9 @@ PORT = int(os.environ.get("TM_V2_PORT", "8010"))
 # 反代前缀（如 /v2）。空表示挂在根路径。
 # 所有链接都带这个前缀，才能与 v1 共用 443 而不打架。
 PREFIX = (os.environ.get("TM_URL_PREFIX") or "").rstrip("/")
+# 对外访问地址（部署方按实际填，如 https://tm.example.com）。
+# 只用于在设置页展示 MCP 接入端点，留空则按当前请求的 Host 推导。
+PUBLIC_BASE = (os.environ.get("TM_PUBLIC_BASE") or "").rstrip("/")
 
 env = Environment(
     loader=FileSystemLoader(TPL_DIR),
@@ -192,6 +197,22 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
     # ---------- 基础 ----------
+    def _mcp_endpoint(self):
+        """MCP 接入端点，用于设置页展示。
+
+        优先级：TM_PUBLIC_BASE 显式配置 > 当前请求的 Host 推导。
+        开源仓库里不能写死某台机器的地址，所以这里一律动态生成。
+        """
+        base = PUBLIC_BASE
+        if not base:
+            host = (self.headers.get("Host") or "").strip()
+            if not host:
+                return "/mcp"
+            scheme = "https" if (self.is_https() or
+                                 self.headers.get("X-Forwarded-Proto") == "https") else "http"
+            base = f"{scheme}://{host}"
+        return f"{base}{PREFIX}/mcp"
+
     def client_ip(self):
         peer = self.client_address[0]
         if peer in ("127.0.0.1", "::1"):
@@ -514,6 +535,18 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/dict-save":
             return self.api_dict_save(conn, actor, f)
+
+        if path == "/api/mcp-toggle":
+            return self.api_mcp_toggle(conn, actor, f)
+
+        if path == "/api/user-mcp-toggle":
+            return self.api_user_mcp_toggle(conn, actor, f)
+
+        if path == "/api/user-active-toggle":
+            return self.api_user_active_toggle(conn, actor, f)
+
+        if path == "/api/my-mcp-token":
+            return self.api_my_mcp_token(conn, actor, f)
 
         if path == "/api/llm-config":
             return self.api_llm_config(conn, actor, f)
@@ -1200,8 +1233,156 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True, "org_unit_id": row["id"],
                                "name": name, "level": level})
 
-    # ---------- 字典维护（通用，一套逻辑管所有字典）----------
     # ---------- 模型接入配置 ----------
+    def api_my_mcp_token(self, conn, actor, f):
+        """设置页 · 我的 MCP Token：给当前登录账号生成（或重新生成）token。
+
+        仅本人可操作，要求账号已开通 users.can_mcp；不支持给他人代生成。
+        重新生成会吊销该账号所有旧 token（旧 token 立即 401）。
+        鉴权仍用 SHA-256 哈希查询；明文用 core.encrypt 加密存 token_enc，
+        只在该账号自己的设置页解密显示（token 不再只有签发那一次可见）。
+        """
+        if not actor.get("can_mcp"):
+            return self.send_json(
+                {"ok": False,
+                 "error": "当前账号未开通 MCP 权限，请联系管理员在「设置 → 账号」开启"},
+                403)
+        uid = actor["id"]
+        name = "设置页生成"
+        token = "tmcp_" + secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        token_enc = core.encrypt(token)
+
+        revoked = q(conn, """
+            UPDATE mcp_tokens SET revoked_at = now()
+             WHERE user_id = %s AND revoked_at IS NULL
+            RETURNING id
+        """, (uid,)) or []
+        row = q(conn, """
+            INSERT INTO mcp_tokens (name, token_hash, token_enc, user_id)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+        """, (name, token_hash, token_enc, uid), one=True)
+        tid = row["id"]
+        # 明文绝不进审计/日志
+        B.audit(conn, actor["id"], actor["username"], "mcp_token_issue", "user",
+                uid, self.client_ip(), self.ua(),
+                {"token_id": tid, "name": name, "revoked_count": len(revoked)})
+        conn.commit()
+        return self.send_json({"ok": True, "token": token, "token_id": tid,
+                               "name": name, "revoked_count": len(revoked)})
+
+    def api_user_mcp_toggle(self, conn, actor, f):
+        """设置页 · 账号 MCP 权限开关（仅 admin 可操作）。
+
+        users.can_mcp 决定「该账号签发的 MCP token 是否可用」：
+        关闭后该账号的所有 MCP token 立即 401，重新打开即恢复；
+        与角色权限（联系方式/薪资/数据范围）叠加生效。仅改这个布尔，不影响网页登录。
+        """
+        if actor.get("role_code") != "admin":
+            return self.send_json(
+                {"ok": False, "error": "仅 admin 可修改账号 MCP 权限"}, 403)
+        try:
+            uid = int(f.get("user_id") or 0)
+        except (TypeError, ValueError):
+            uid = 0
+        if uid <= 0:
+            return self.send_json({"ok": False, "error": "缺少有效的 user_id"}, 400)
+        raw = (f.get("enabled") or "").strip().lower()
+        if raw not in ("0", "1", "true", "false", "on", "off"):
+            return self.send_json(
+                {"ok": False, "error": "enabled 只能是 1 或 0"}, 400)
+        enabled = raw in ("1", "true", "on")
+        u = q(conn, "SELECT id, username FROM users WHERE id=%s", (uid,), one=True)
+        if not u:
+            return self.send_json({"ok": False, "error": "账号不存在"}, 404)
+        q(conn, "UPDATE users SET can_mcp=%s WHERE id=%s", (enabled, uid))
+        B.audit(conn, actor["id"], actor["username"], "user_mcp_toggle", "user",
+                uid, self.client_ip(), self.ua(),
+                {"target_user": u["username"], "enabled": enabled})
+        conn.commit()
+        return self.send_json({"ok": True, "user_id": uid,
+                               "username": u["username"], "can_mcp": enabled})
+
+    def api_user_active_toggle(self, conn, actor, f):
+        """设置页 · 账号启用/停用开关（需 manage_users 权限）。
+
+        停用后：该账号无法登录、已有会话立即失效（会话校验带 u.is_active=TRUE，
+        这里同时把现存 sessions 标记 revoked），其 MCP token 立即 401；
+        重新启用后账号可正常登录，原 MCP token 也恢复可用（若仍开启 can_mcp）。
+        不允许停用当前登录的自己，避免管理员把自己锁在外面。
+        """
+        if not (actor.get("perms") or {}).get("manage_users"):
+            return self.send_json(
+                {"ok": False, "error": "仅管理员可启用/停用账号"}, 403)
+        try:
+            uid = int(f.get("user_id") or 0)
+        except (TypeError, ValueError):
+            uid = 0
+        if uid <= 0:
+            return self.send_json({"ok": False, "error": "缺少有效的 user_id"}, 400)
+        raw = (f.get("enabled") or "").strip().lower()
+        if raw not in ("0", "1", "true", "false", "on", "off"):
+            return self.send_json(
+                {"ok": False, "error": "enabled 只能是 1 或 0"}, 400)
+        enabled = raw in ("1", "true", "on")
+        u = q(conn, "SELECT id, username, is_active FROM users WHERE id=%s",
+              (uid,), one=True)
+        if not u:
+            return self.send_json({"ok": False, "error": "账号不存在"}, 404)
+        if not enabled and uid == actor["id"]:
+            return self.send_json(
+                {"ok": False, "error": "不能停用当前登录的账号"}, 400)
+        q(conn, "UPDATE users SET is_active=%s WHERE id=%s", (enabled, uid))
+        revoked = []
+        if not enabled:
+            revoked = q(conn, """
+                UPDATE sessions SET revoked_at = now()
+                 WHERE user_id = %s AND revoked_at IS NULL
+                RETURNING id
+            """, (uid,)) or []
+        B.audit(conn, actor["id"], actor["username"], "user_active_toggle", "user",
+                uid, self.client_ip(), self.ua(),
+                {"target_user": u["username"], "enabled": enabled,
+                 "revoked_sessions": len(revoked)})
+        conn.commit()
+        return self.send_json({
+            "ok": True, "user_id": uid, "username": u["username"],
+            "is_active": enabled,
+            "message": ("账号已启用" if enabled
+                        else "账号已停用，现有会话与登录状态已失效"),
+        })
+
+    def api_mcp_toggle(self, conn, actor, f):
+        """设置页 · MCP 服务总开关（仅 admin 角色可见/可操作）。
+
+        开关值写 app_config.TM_MCP_ENABLED（1/0）；MCP 服务每个请求实时查这个值，
+        关闭后无需重启 MCP 服务立即对所有 token 返回 503，直到重新打开。
+        """
+        if actor.get("role_code") != "admin":
+            return self.send_json(
+                {"ok": False, "error": "仅 admin 可操作 MCP 开关"}, 403)
+        raw = (f.get("enabled") or "").strip().lower()
+        if raw not in ("0", "1", "true", "false", "on", "off"):
+            return self.send_json(
+                {"ok": False, "error": "enabled 只能是 1 或 0"}, 400)
+        enabled = raw in ("1", "true", "on")
+        core._ensure_config_table(conn)
+        q(conn, """
+            INSERT INTO app_config (key, value, is_secret, updated_at, updated_by)
+            VALUES ('TM_MCP_ENABLED', %s, false, now(), %s)
+            ON CONFLICT (key) DO UPDATE
+               SET value=EXCLUDED.value, updated_at=now(),
+                   updated_by=EXCLUDED.updated_by
+        """, ("1" if enabled else "0", actor.get("id")))
+        B.audit(conn, actor["id"], actor["username"], "mcp_toggle", None, None,
+                self.client_ip(), self.ua(), {"enabled": enabled})
+        conn.commit()
+        core.invalidate_config()
+        return self.send_json({"ok": True, "enabled": enabled,
+                               "message": "MCP 服务已开启" if enabled
+                                          else "MCP 服务已关闭，所有 token 立即失效"})
+
     def api_llm_config(self, conn, actor, f):
         """保存模型接入参数。
 
@@ -1282,6 +1463,7 @@ class Handler(BaseHTTPRequestHandler):
                 "error": f"{type(e).__name__}: {e}"[:400],
             }, 200)
 
+    # ---------- 字典维护（通用，一套逻辑管所有字典）----------
     def api_dict_save(self, conn, actor, f):
         """新增或修改字典条目。
 
@@ -3478,15 +3660,34 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 页面：设置 ----------
     def page_settings(self, conn, actor, g):
-        # 设置页含账号、角色权限、审计日志，不是业务页面，只给管理员看。
+        # 所有登录用户都能进设置页：普通账号只看到「我的 MCP Token」；
+        # 角色/账号/模型配置/字典等管理区块仍按权限在模板里隐藏。
         p = actor["perms"]
-        if not (p.get("manage_users") or p.get("manage_dicts")
-                or p.get("view_audit")):
-            return self.send_html(
-                render("error.html", user=actor, code=403,
-                       message="设置页仅限管理员访问。"), 403)
-        roles = A.list_roles(conn)
-        users = A.list_users(conn)
+        manage_users = bool(p.get("manage_users"))
+        roles = A.list_roles(conn) if manage_users else []
+        users = A.list_users(conn) if manage_users else []
+
+        # 我的 MCP Token：只查当前登录账号自己的有效 token，仅本人可见
+        my_tokens = []
+        for r in q(conn, """
+                SELECT id, name, token_enc, created_at, last_used_at
+                  FROM mcp_tokens
+                 WHERE user_id = %s AND revoked_at IS NULL
+                 ORDER BY id DESC
+        """, (actor["id"],)) or []:
+            plain = None
+            if r.get("token_enc"):
+                try:
+                    plain = core.decrypt(r["token_enc"])
+                except Exception:
+                    plain = None
+            my_tokens.append({
+                "id": r["id"],
+                "name": r["name"],
+                "token": plain,
+                "created_at": r["created_at"],
+                "last_used_at": r["last_used_at"],
+            })
 
         # 模型接入配置：只给能管用户的管理员看（里面有 API key）
         llm_cfg = {}
@@ -3514,8 +3715,19 @@ class Handler(BaseHTTPRequestHandler):
                 "env_has_key": bool(env_cfg.get("TM_LLM_API_KEY")),
             }
 
+        # MCP 总开关：admin 可切换；其他账号只在「我的 MCP Token」里看到是否被关闭
+        core._ensure_config_table(conn)
+        row = q(conn, "SELECT value FROM app_config "
+                      "WHERE key='TM_MCP_ENABLED'", one=True)
+        v = (row or {}).get("value")
+        mcp_enabled = True if v is None else (
+            str(v).strip().lower() not in ("0", "false", "off", "no", "disabled"))
+
         return self.send_html(render("settings.html", user=actor, nav="settings",
-                                     roles=roles, users=users, llm=llm_cfg))
+                                     roles=roles, users=users, llm=llm_cfg,
+                                     my_tokens=my_tokens,
+                                     mcp_enabled=mcp_enabled,
+                                     mcp_endpoint=self._mcp_endpoint()))
 
     # ---------- 页面：修改密码 ----------
 

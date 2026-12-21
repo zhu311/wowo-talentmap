@@ -3,6 +3,10 @@ conf/db.env
 conf/llm.env
 conf/secret.key
 
+# MCP 签发的 token 明文：等同密码，绝不能提交
+.secrets/
+*.token
+
 # Python
 __pycache__/
 *.py[cod]

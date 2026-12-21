@@ -84,6 +84,7 @@ Mapping 那三张图回答的是「这些人和公司是什么关系」。看完
 | 智能匹配 | 基于岗位要求与人选背景打分，并说明推荐理由 |
 | 报表 | 顾问产出、项目进展、渠道有效性 |
 | 审计 | 关键操作留痕，审计记录不可修改删除 |
+| MCP 接入 | 外部 AI 客户端（WorkBuddy 等）只读访问，按账号 token 鉴权，权限与网页端一致 |
 
 ## 技术栈
 
@@ -91,6 +92,7 @@ Mapping 那三张图回答的是「这些人和公司是什么关系」。看完
 - PostgreSQL 12+
 - Jinja2 模板
 - 原生 HTML/CSS/JS，无前端构建步骤
+- MCP 服务（可选）：`mcp` + `uvicorn`，独立进程，只读
 
 选择零框架的原因很直接：这类内部系统的访问量以「几十人」计，引入框架带来的运维与升级成本，远大于它解决的问题。整个服务是一个可直接读懂的 Python 进程。
 
@@ -193,6 +195,7 @@ python3 server.py
 ├── resume_parse.py      简历文本抽取
 ├── report.py            报表与导出
 ├── seed_admin.py        初始化角色与管理员
+├── mcp/                 MCP 只读服务（可选，独立进程，见 mcp/README.md）
 ├── tools/init_db.py     一键建库并导入基础字典
 ├── sql/                 建表与基础数据
 ├── conf/                配置文件（不入库）
@@ -230,6 +233,9 @@ Restart=always
 - 审计记录由数据库触发器保护，不可修改或删除
 - 权限分五档角色，数据可见范围分「全部 / 本团队 / 本人」
 - 响应头带 CSP、X-Frame-Options、X-Content-Type-Options
+- MCP token 双份存储：SHA-256 哈希鉴权 + 加密明文供本人回看；吊销置 `revoked_at`
+  不删行，保留审计线索。MCP 读取的数据范围与网页端完全一致，不放宽任何字段
+- MCP 服务开了 DNS rebinding 防护，只接受回环地址与 `TM_MCP_ALLOWED_HOSTS` 白名单
 
 **部署时请务必做到：**
 
